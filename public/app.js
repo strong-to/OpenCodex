@@ -1,6 +1,10 @@
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
 
+/** 生产子路径 /OpenCodex；本地根路径为空 */
+const BASE = window.__BASE__ || ''
+const apiPath = p => `${BASE}${p.startsWith('/') ? p : `/${p}`}`
+
 const STORAGE_KEY = 'opencodex.sessions.v1'
 
 const els = {
@@ -374,7 +378,7 @@ function appendMessage(role, content, { streaming = false, filesWritten = [] } =
 }
 
 async function api(path, options = {}) {
-  const res = await fetch(path, {
+  const res = await fetch(apiPath(path), {
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...options,
   })
@@ -498,7 +502,7 @@ async function streamChat(message) {
 
   setBusy(true)
   try {
-    const res = await fetch('/api/chat/stream', {
+    const res = await fetch(apiPath('/api/chat/stream'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message }),
@@ -676,7 +680,7 @@ els.demoMulti.addEventListener('click', async () => {
   els.demoLog.textContent = '运行：多智能体协作…\n'
   els.demoMulti.disabled = true
   try {
-    const res = await fetch('/api/demo/multi', {
+    const res = await fetch(apiPath('/api/demo/multi'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',

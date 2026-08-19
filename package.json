@@ -1,0 +1,29 @@
+{
+  "name": "deep-agent-demo",
+  "version": "1.0.0",
+  "description": "基于 Deep Agent + DeepSeek 实现通用型智能体",
+  "type": "module",
+  "scripts": {
+    "build": "tsup",
+    "dev": "npm run build && node dist/index.js",
+    "web": "npm run build && node dist/server.js",
+    "demo:basic": "npm run build && node dist/demo-basic.js",
+    "demo:search": "npm run build && node dist/demo-search.js",
+    "demo:multi": "npm run build && node dist/demo-multi-agent.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.0",
+    "express": "^4.21.2",
+    "fs-extra": "^11.2.0",
+    "openai": "^6.34.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/fs-extra": "^11.0.4",
+    "@types/node": "^22.0.0",
+    "tsup": "^8.5.1",
+    "typescript": "^5.6.0"
+  }
+}

@@ -6,9 +6,10 @@
  */
 
 import OpenAI from 'openai'
+import path from 'path'
 import { loadSkills, buildSkillsPrompt, type Skill } from './skill-loader.js'
 import { createSandbox, type SandboxConfig, type SandboxContext } from './sandbox.js'
-import { hitlCheckpoint, type HitlConfig } from './hitl.js'
+import { hitlCheckpoint, hitlFileWriteConfirm, type HitlConfig } from './hitl.js'
 import { enrichWeatherContext } from './tools/weather.js'
 import { enrichTravelContext } from './tools/travel.js'
 
@@ -269,6 +270,7 @@ ${this.config.systemPrompt}`
   /**
    * 解析 AI 回复中的文件写入指令
    * 支持格式：```filename:xxx.md ... ```
+   * Web 端默认每次写入都经 HITL 确认，并校验路径落在 output/
    */
   private async processFileOperations(content: string): Promise<string[]> {
     if (!this.sandbox) return []
@@ -280,13 +282,30 @@ ${this.config.systemPrompt}`
     while ((match = fileBlockRegex.exec(content)) !== null) {
       const filename = match[1].trim()
       const fileContent = match[2].trim()
+      const sandboxPath = `output/${filename}`
+      const absolutePath = path.join(this.sandbox.outputPath, filename)
+      const pathSafe = this.sandbox.isPathSafe(filename)
 
       try {
-        const approved = await hitlCheckpoint(`写入文件：${filename}`, this.config.hitl)
+        const approved = await hitlFileWriteConfirm(
+          filename,
+          fileContent,
+          {
+            sandboxPath,
+            absolutePath,
+            outputDir: this.sandbox.outputPath,
+            pathSafe,
+          },
+          this.config.hitl
+        )
         if (approved) {
           const writtenPath = this.sandbox.writeFile(filename, fileContent)
           filesWritten.push(filename)
           console.log(`[Agent] ✅ 已写入：${writtenPath}`)
+        } else if (!pathSafe) {
+          console.warn(`[Agent] ⛔ 路径越界已拦截：${filename}`)
+        } else {
+          console.log(`[Agent] 写入已取消：${filename}`)
         }
       } catch (err) {
         console.error(`[Agent] ❌ 写入失败 ${filename}:`, err)

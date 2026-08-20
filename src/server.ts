@@ -29,18 +29,36 @@ let pendingHitl: {
   id: string
   description: string
   resolve: (approved: boolean) => void
+  meta?: Record<string, unknown>
 } | null = null
 
 function sseWrite(res: express.Response, event: string, data: unknown) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 }
 
-async function webConfirmFn(operationDesc: string): Promise<boolean> {
+async function webConfirmFn(
+  operationDesc: string,
+  meta?: {
+    kind?: string
+    filename?: string
+    preview?: string
+    sandboxPath?: string
+    absolutePath?: string
+    outputDir?: string
+    pathSafe?: boolean
+  }
+): Promise<boolean> {
   return new Promise(resolve => {
     const id = `hitl_${Date.now()}`
-    pendingHitl = { id, description: operationDesc, resolve }
-    // 由调用方通过当前 SSE 连接推送 hitl 事件；此处仅挂起
-    // 如果没有活跃 SSE，超时自动拒绝
+    pendingHitl = {
+      id,
+      description: operationDesc,
+      meta: meta as Record<string, unknown> | undefined,
+      resolve: approved => {
+        pendingHitl = null
+        resolve(approved)
+      },
+    }
     setTimeout(() => {
       if (pendingHitl?.id === id) {
         pendingHitl = null
@@ -66,6 +84,7 @@ async function ensureAgent(): Promise<DWAgent> {
     hitl: {
       enabled: true,
       autoApprove: false,
+      confirmFileWrites: true,
       confirmFn: webConfirmFn,
     },
     systemPrompt: `
@@ -81,7 +100,7 @@ async function ensureAgent(): Promise<DWAgent> {
   })
 
   // 确保 HITL confirmFn 已绑定（create 后也可再设）
-  agent.setHitlConfig({ confirmFn: webConfirmFn })
+  agent.setHitlConfig({ confirmFn: webConfirmFn, confirmFileWrites: true })
   return agent
 }
 
@@ -154,18 +173,40 @@ app.post('/api/chat/stream', async (req, res) => {
   const originalResolve = pendingHitl?.resolve
   void originalResolve
 
-  const confirmWithSse = async (operationDesc: string): Promise<boolean> => {
+  const confirmWithSse = async (
+    operationDesc: string,
+    meta?: {
+      kind?: string
+      filename?: string
+      preview?: string
+      sandboxPath?: string
+      absolutePath?: string
+      outputDir?: string
+      pathSafe?: boolean
+    }
+  ): Promise<boolean> => {
     return new Promise(resolve => {
       const id = `hitl_${Date.now()}`
       pendingHitl = {
         id,
         description: operationDesc,
+        meta: meta as Record<string, unknown> | undefined,
         resolve: approved => {
           pendingHitl = null
           resolve(approved)
         },
       }
-      sseWrite(res, 'hitl', { id, description: operationDesc })
+      sseWrite(res, 'hitl', {
+        id,
+        description: operationDesc,
+        kind: meta?.kind || 'risk',
+        filename: meta?.filename,
+        preview: meta?.preview,
+        sandboxPath: meta?.sandboxPath,
+        absolutePath: meta?.absolutePath,
+        outputDir: meta?.outputDir,
+        pathSafe: meta?.pathSafe,
+      })
       setTimeout(() => {
         if (pendingHitl?.id === id) {
           pendingHitl = null
@@ -178,7 +219,7 @@ app.post('/api/chat/stream', async (req, res) => {
 
   try {
     const a = await ensureAgent()
-    a.setHitlConfig({ confirmFn: confirmWithSse })
+    a.setHitlConfig({ confirmFn: confirmWithSse, confirmFileWrites: true })
 
     sseWrite(res, 'start', { message })
 
@@ -190,6 +231,12 @@ app.post('/api/chat/stream', async (req, res) => {
       content: result.content,
       filesWritten: result.filesWritten,
     })
+    if (result.filesWritten.length) {
+      sseWrite(res, 'sandbox', {
+        action: 'written',
+        files: result.filesWritten.map(f => `output/${f}`),
+      })
+    }
   } catch (err) {
     sseWrite(res, 'error', {
       error: err instanceof Error ? err.message : String(err),
@@ -198,7 +245,7 @@ app.post('/api/chat/stream', async (req, res) => {
     // 恢复默认 Web confirmFn
     try {
       const a = agent
-      a?.setHitlConfig({ confirmFn: webConfirmFn })
+      a?.setHitlConfig({ confirmFn: webConfirmFn, confirmFileWrites: true })
     } catch {
       /* ignore */
     }
@@ -265,6 +312,26 @@ app.get('/api/files', async (_req, res) => {
     const a = await ensureAgent()
     const sandbox = a.getSandbox()
     res.json({ files: sandbox?.listFiles() ?? [] })
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
+  }
+})
+
+app.delete(/^\/api\/files\/(.+)/, async (req, res) => {
+  try {
+    const a = await ensureAgent()
+    const sandbox = a.getSandbox()
+    const filename = decodeURIComponent(req.params[0] ?? '')
+    if (!filename || !sandbox) {
+      res.status(404).json({ error: '文件不存在' })
+      return
+    }
+    const ok = sandbox.deleteFile(filename)
+    if (!ok) {
+      res.status(404).json({ error: '文件不存在或路径不安全' })
+      return
+    }
+    res.json({ ok: true, filename })
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
   }

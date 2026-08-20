@@ -27,6 +27,8 @@ export interface SandboxContext {
   readFile: (filename: string) => string | null
   /** 列出文件 */
   listFiles: () => string[]
+  /** 删除文件（仅沙箱内） */
+  deleteFile: (filename: string) => boolean
   /** 路径是否在沙箱内（安全校验） */
   isPathSafe: (targetPath: string) => boolean
 }
@@ -120,11 +122,33 @@ export function createSandbox(config: SandboxConfig): SandboxContext {
     return walk(outputPath)
   }
 
+  /**
+   * 删除输出目录中的文件
+   */
+  function deleteFile(filename: string): boolean {
+    if (!isPathSafe(filename)) {
+      console.warn(`[Sandbox] 安全拦截：路径越界 ${filename}`)
+      return false
+    }
+
+    const targetPath = path.join(outputPath, filename)
+    if (!fs.existsSync(targetPath) || !fs.statSync(targetPath).isFile()) {
+      return false
+    }
+
+    fs.unlinkSync(targetPath)
+    if (verbose) {
+      console.log(`[Sandbox] 文件已删除：${path.relative(workspacePath, targetPath)}`)
+    }
+    return true
+  }
+
   return {
     workspacePath,
     outputPath,
     writeFile,
     readFile,
+    deleteFile,
     listFiles,
     isPathSafe,
   }

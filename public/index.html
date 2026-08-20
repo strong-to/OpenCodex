@@ -40,19 +40,34 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
           新对话
         </button>
-        <button type="button" class="nav-item" id="btnOpenSkills">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l2.2 4.5L19 8.2l-3.5 3.4.8 4.9L12 14.2 7.7 16.5l.8-4.9L5 8.2l4.8-.7L12 3z"/></svg>
-          能力
-          <span class="nav-badge" id="skillCount">0</span>
-        </button>
       </nav>
 
-      <section class="sidebar-section grow" id="historySection">
-        <div class="section-label static">
-          <span>历史对话</span>
-          <span class="count" id="historyCount">0</span>
+      <section class="sidebar-section" id="historySection">
+        <div class="section-label">
+          <div class="section-label-left">
+            <span>历史对话</span>
+            <span class="count" id="historyCount">0</span>
+          </div>
+          <button type="button" class="icon-btn sm fold-btn" id="btnHistoryFold" title="折叠会话列表" aria-label="展开/折叠历史对话" aria-expanded="true">
+            <svg class="fold-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
         </div>
-        <ul class="history-list" id="historyList"></ul>
+        <div class="history-body" id="historyBody">
+          <ul class="history-list" id="historyList"></ul>
+        </div>
+      </section>
+
+      <section class="sidebar-section grow collapsed" id="sandboxSection">
+        <div class="section-label">
+          <span>沙箱产物</span>
+          <button type="button" class="icon-btn sm fold-btn" id="btnSandboxFold" title="展开/折叠" aria-label="展开/折叠文件列表" aria-expanded="false">
+            <svg class="fold-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+        </div>
+        <div class="sandbox-body" id="sandboxBody">
+          <p class="sandbox-hint">仅允许写入 <code>output/</code>，越界路径会被拦截</p>
+          <ul class="file-list" id="fileList"></ul>
+        </div>
       </section>
 
       <footer class="sidebar-foot">
@@ -90,9 +105,7 @@
           <div class="welcome-mark" aria-hidden="true"></div>
           <h2>有什么可以帮你？</h2>
           <p>直接描述目标即可，Agent 会按需调用技能。</p>
-          <div class="suggest-row">
-            <button type="button" class="suggest-chip" id="chipCodeReview">审查一段代码</button>
-          </div>
+          <div class="welcome-skills" id="welcomeSkills"></div>
         </div>
         <div class="messages" id="messages" aria-live="polite"></div>
       </div>
@@ -166,7 +179,7 @@
 
   <div class="sheet" id="fileDrawer" hidden>
     <div class="sheet-backdrop" data-close></div>
-    <aside class="sheet-panel wide" role="dialog" aria-label="文件预览">
+    <aside class="sheet-panel wide file-panel" role="dialog" aria-label="文件预览">
       <header class="sheet-head">
         <div>
           <h2 id="fileTitle">文件</h2>
@@ -201,14 +214,28 @@
   </div>
 
   <div class="modal" id="hitlModal" hidden>
-    <div class="modal-card" role="alertdialog" aria-labelledby="hitlHeading">
-      <div class="modal-icon warn" aria-hidden="true">!</div>
-      <h2 id="hitlHeading">需要人工确认</h2>
-      <p class="modal-lead">检测到高风险操作，请确认是否继续。</p>
+    <div class="modal-card wide" role="alertdialog" aria-labelledby="hitlHeading">
+      <div class="modal-icon warn" id="hitlIcon" aria-hidden="true">!</div>
+      <!-- <h2 id="hitlHeading">需要人工确认</h2> -->
+      <p class="modal-lead" id="hitlLead">检测到高风险操作，请确认是否继续。</p>
       <p class="hitl-desc" id="hitlDesc"></p>
+      <div class="hitl-file-meta" id="hitlFileMeta" hidden>
+        <div class="hitl-confirm-q" id="hitlConfirmQ"></div>
+        <div class="hitl-path-row">
+          <span class="label">目标文件夹</span>
+          <code id="hitlOutputDir">—</code>
+        </div>
+        <div class="hitl-path-row">
+          <span class="label">完整路径</span>
+          <code id="hitlAbsolutePath">—</code>
+          <span class="path-badge" id="hitlPathBadge">校验中</span>
+        </div>
+        <pre class="hitl-preview" id="hitlPreview"></pre>
+        <p class="hitl-steps">确认后才会写入该目录；拒绝则不落盘。</p>
+      </div>
       <div class="modal-actions">
-        <button type="button" class="btn ghost" id="hitlReject">拒绝</button>
-        <button type="button" class="btn primary" id="hitlApprove">批准继续</button>
+        <button type="button" class="btn ghost" id="hitlReject">取消</button>
+        <button type="button" class="btn primary" id="hitlApprove">确认生成</button>
       </div>
     </div>
   </div>

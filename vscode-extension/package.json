@@ -1,0 +1,87 @@
+{
+  "name": "opencodex",
+  "displayName": "OpenCodex",
+  "description": "DeepSeek Agent with Skill system, streaming chat, and HITL confirmations for file edits / terminal commands",
+  "version": "0.1.2",
+  "publisher": "opencodex",
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["AI", "Chat", "Other"],
+  "activationEvents": [
+    "onStartupFinished",
+    "onView:opencodex.chatView",
+    "onCommand:opencodex.openChat"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "opencodex.openChat",
+        "title": "OpenCodex: Open Chat",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "opencodex.clearChat",
+        "title": "OpenCodex: Clear Chat"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "opencodex",
+          "title": "OpenCodex",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "opencodex": [
+        {
+          "type": "webview",
+          "id": "opencodex.chatView",
+          "name": "聊天"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "OpenCodex",
+      "properties": {
+        "opencodex.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "DeepSeek API Key（也可使用环境变量 DEEPSEEK_API_KEY）"
+        },
+        "opencodex.model": {
+          "type": "string",
+          "default": "deepseek-chat",
+          "description": "模型名称"
+        },
+        "opencodex.baseUrl": {
+          "type": "string",
+          "default": "https://api.deepseek.com/v1",
+          "description": "OpenAI 兼容 API Base URL"
+        },
+        "opencodex.skillsDir": {
+          "type": "string",
+          "default": ".dw/skills",
+          "description": "相对工作区根目录的 Skill 目录"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile"
+  },
+  "dependencies": {
+    "openai": "^6.34.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.6.0"
+  }
+}

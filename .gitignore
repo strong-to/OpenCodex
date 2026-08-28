@@ -5,3 +5,5 @@ dist/
 .DS_Store
 output/
 .pnpm-store/
+vscode-extension/node_modules/
+vscode-extension/out/

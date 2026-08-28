@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <!-- Activity bar mask: no filled background, only the glyph -->
+  <path fill="#C5C5C5" d="M8.3 3.8 1.9 12l6.4 8.2 1.85-1.45L5.4 12l4.75-6.75L8.3 3.8z"/>
+  <path fill="#C5C5C5" d="M15.7 3.8l-1.85 1.45L18.6 12l-4.75 6.75 1.85 1.45L22.1 12 15.7 3.8z"/>
+  <path fill="#C5C5C5" d="M12 6.6l1.05 3.55 3.55.85-3.55.85L12 17.4l-1.05-3.55-3.55-.85 3.55-.85L12 6.6z"/>
+</svg>

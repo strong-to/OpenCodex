@@ -1,0 +1,7 @@
+src/**
+tsconfig.json
+.gitignore
+node_modules/**
+!node_modules/openai/**
+*.ts
+!out/**/*.js

@@ -225,6 +225,22 @@ const result = await agent.invokeStream('任务描述')
 
 ---
 
+## VS Code 扩展（HITL 演示）
+
+仓库内 `vscode-extension/` 是一个可调试的 VS Code / Cursor 插件 MVP：
+
+- Skill 体系：加载工作区 `.dw/skills`
+- 流式聊天侧边栏
+- 写文件 / 跑命令前弹出 **允许 / 跳过**（Human-in-the-Loop）
+
+```bash
+cd vscode-extension && npm install && npm run compile
+```
+
+在 Cursor/VS Code 打开本仓库后按 **F5**（配置名：`Run OpenCodex Extension`），在新窗口侧边栏打开 OpenCodex，配置 `opencodex.apiKey` 后即可试用。详见 [vscode-extension/README.md](./vscode-extension/README.md)。
+
+---
+
 ## 对应课程章节
 
 | 代码文件 | 对应知识点 |

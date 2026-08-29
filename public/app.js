@@ -279,7 +279,7 @@ function collectUiMessages() {
   return items
 }
 
-function persistCurrentSession() {
+function persistCurrentSession({ bump = true } = {}) {
   const messages = collectUiMessages()
 
   if (!messages.length) {
@@ -305,7 +305,7 @@ function persistCurrentSession() {
     if (idx >= 0) {
       sessions[idx].messages = messages
       sessions[idx].title = titleFromMessages(messages)
-      sessions[idx].updatedAt = Date.now()
+      if (bump) sessions[idx].updatedAt = Date.now()
     } else {
       sessions.unshift({
         id: currentSessionId,
@@ -330,7 +330,7 @@ function renderMessages(messages) {
 
 async function openSession(id) {
   if (busy) return
-  persistCurrentSession()
+  persistCurrentSession({ bump: false })
   const session = sessions.find(s => s.id === id)
   if (!session) return
 
@@ -350,7 +350,7 @@ async function openSession(id) {
 
 async function startNewChat() {
   if (busy) return
-  persistCurrentSession()
+  persistCurrentSession({ bump: false })
   currentSessionId = null
   els.messages.innerHTML = ''
   messageCount = 0
@@ -421,10 +421,8 @@ function exitEditMode(wrap) {
   wrap.classList.remove('editing')
   wrap.querySelector('.msg-edit')?.remove()
   const bubble = wrap.querySelector('.bubble')
-  const toolbar = wrap.querySelector('.msg-toolbar')
   const block = wrap.querySelector('.msg-user-block')
   if (bubble) bubble.hidden = false
-  if (toolbar) toolbar.hidden = false
   if (block) block.style.width = ''
 }
 
@@ -459,14 +457,14 @@ function enterEditMode(wrap) {
   wrap.classList.add('editing')
   if (block && lockWidth) block.style.width = `${lockWidth}px`
   if (bubble) bubble.hidden = true
-  if (toolbar) toolbar.hidden = true
 
   const editor = document.createElement('div')
   editor.className = 'msg-edit'
   editor.innerHTML = `<textarea rows="1"></textarea>`
   const textarea = editor.querySelector('textarea')
   textarea.value = raw
-  ;(block || wrap).appendChild(editor)
+  if (block && toolbar) block.insertBefore(editor, toolbar)
+  else (block || wrap).appendChild(editor)
   const fit = () => {
     textarea.style.height = 'auto'
     textarea.style.height = `${textarea.scrollHeight}px`

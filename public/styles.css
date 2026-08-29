@@ -24,6 +24,8 @@
   --chat-col: 720px;
   --composer-max: var(--chat-col);
   --msg-max: var(--chat-col);
+  --chat-font: 0.95rem;
+  --chat-leading: 1.65;
 }
 
 *,
@@ -1132,8 +1134,8 @@ button {
 
 .bubble {
   padding: 0.15rem 0.15rem 0.15rem 1.95rem;
-  line-height: 1.65;
-  font-size: 0.95rem;
+  line-height: var(--chat-leading);
+  font-size: var(--chat-font);
   color: var(--text);
 }
 
@@ -1169,7 +1171,11 @@ button {
   width: 100%;
 }
 
-.msg-toolbar[hidden],
+.msg.user.editing .msg-toolbar {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .msg.user .bubble[hidden] {
   display: none !important;
 }
@@ -1216,8 +1222,9 @@ button {
   outline: none;
   background: transparent;
   color: var(--text);
-  font: inherit;
-  line-height: 1.65;
+  font-family: var(--font);
+  font-size: var(--chat-font);
+  line-height: var(--chat-leading);
   padding: 0;
 }
 
@@ -1318,7 +1325,9 @@ button {
   background: transparent;
   min-height: 1.5rem;
   max-height: 160px;
-  line-height: 1.5;
+  font-family: var(--font);
+  font-size: var(--chat-font);
+  line-height: var(--chat-leading);
   padding: 0.15rem 0.25rem;
 }
 

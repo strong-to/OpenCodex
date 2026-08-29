@@ -3,14 +3,20 @@ const vscode = acquireVsCodeApi()
 const els = {
   messages: document.getElementById('messages'),
   input: document.getElementById('input'),
+  composer: document.querySelector('.composer'),
   btnSend: document.getElementById('btnSend'),
   btnClear: document.getElementById('btnClear'),
+  btnAttach: document.getElementById('btnAttach'),
+  fileImages: document.getElementById('fileImages'),
+  attachList: document.getElementById('attachList'),
   meta: document.getElementById('meta'),
   hitlHost: document.getElementById('hitlHost'),
 }
 
 let streamingEl = null
 let busy = false
+/** @type {Array<{id:string,name:string,mime:string,data:string,dataUrl:string}>} */
+let pendingImages = []
 
 function escapeHtml(str) {
   return String(str)
@@ -101,10 +107,10 @@ function bindBodyLinks(root) {
   void root
 }
 
-function appendMessage(role, text, { markdown = false } = {}) {
+function appendMessage(role, text, { markdown = false, images = [] } = {}) {
   const el = document.createElement('article')
   el.className = `msg ${role}`
-  const label = role === 'user' ? '你' : role === 'tool' ? '工具' : 'OpenCodex'
+  const label = role === 'user' ? '你' : role === 'tool' ? '工具' : 'Nock'
   el.innerHTML = `<div class="role">${label}</div><div class="body"></div>`
   const body = el.querySelector('.body')
   if (markdown && role === 'assistant') {
@@ -112,6 +118,17 @@ function appendMessage(role, text, { markdown = false } = {}) {
     bindBodyLinks(body)
   } else {
     body.textContent = text || ''
+  }
+  if (images?.length) {
+    const thumbs = document.createElement('div')
+    thumbs.className = 'thumbs'
+    for (const src of images) {
+      const img = document.createElement('img')
+      img.src = src
+      img.alt = '附图'
+      thumbs.appendChild(img)
+    }
+    el.appendChild(thumbs)
   }
   els.messages.appendChild(el)
   els.messages.scrollTop = els.messages.scrollHeight
@@ -283,16 +300,157 @@ function autoResize() {
   el.style.height = `${Math.min(el.scrollHeight, 140)}px`
 }
 
+function renderAttachList() {
+  if (!els.attachList) return
+  if (!pendingImages.length) {
+    els.attachList.hidden = true
+    els.attachList.innerHTML = ''
+    return
+  }
+  els.attachList.hidden = false
+  els.attachList.innerHTML = pendingImages
+    .map(
+      img =>
+        `<div class="attach-chip"><img src="${img.dataUrl}" alt=""><button type="button" class="rm" data-id="${img.id}" aria-label="移除">×</button></div>`
+    )
+    .join('')
+  els.attachList.querySelectorAll('.rm').forEach(btn => {
+    btn.addEventListener('click', () => {
+      pendingImages = pendingImages.filter(p => p.id !== btn.getAttribute('data-id'))
+      renderAttachList()
+    })
+  })
+}
+
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif)$/i
+
+function isImageFile(file) {
+  if (!file) return false
+  if (file.type && file.type.startsWith('image/')) return true
+  return IMAGE_EXT.test(file.name || '')
+}
+
+function fileToImage(file) {
+  return new Promise((resolve, reject) => {
+    if (file.type && !file.type.startsWith('image/') && !IMAGE_EXT.test(file.name || '')) {
+      reject(new Error('不是图片'))
+      return
+    }
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('读取失败'))
+    reader.onload = () => {
+      const src = String(reader.result || '')
+      const img = new Image()
+      img.onload = () => {
+        const max = 1280
+        let w = img.width
+        let h = img.height
+        if (w > max || h > max) {
+          const scale = max / Math.max(w, h)
+          w = Math.round(w * scale)
+          h = Math.round(h * scale)
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0, w, h)
+        const mime = file.type === 'image/png' ? 'image/png' : 'image/jpeg'
+        const dataUrl = canvas.toDataURL(mime, 0.82)
+        const data = dataUrl.split(',')[1] || ''
+        resolve({
+          id: `img_${Date.now()}_${Math.random().toString(16).slice(2)}`,
+          name: file.name || 'image',
+          mime,
+          data,
+          dataUrl,
+        })
+      }
+      img.onerror = () => reject(new Error('图片无法解析'))
+      img.src = src
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+async function addFiles(fileList) {
+  const files = [...(fileList || [])].filter(isImageFile)
+  for (const file of files) {
+    if (pendingImages.length >= 4) break
+    if (pendingImages.some(p => p.name === file.name)) continue
+    try {
+      pendingImages.push(await fileToImage(file))
+    } catch {
+      /* skip */
+    }
+  }
+  renderAttachList()
+}
+
+function collectDroppedFiles(dt) {
+  if (!dt) return []
+  const fromFiles = [...(dt.files || [])]
+  if (fromFiles.length) return fromFiles
+  return [...(dt.items || [])]
+    .filter(item => item.kind === 'file')
+    .map(item => item.getAsFile())
+    .filter(Boolean)
+}
+
+function collectDroppedUris(dt) {
+  if (!dt) return []
+  const keys = ['text/uri-list', 'text/plain', 'ResourceURLs', 'application/vnd.code.uri-list']
+  const chunks = []
+  for (const key of keys) {
+    try {
+      const raw = dt.getData(key)
+      if (raw) chunks.push(raw)
+    } catch {
+      /* ignore */
+    }
+  }
+  return [
+    ...new Set(
+      chunks
+        .flatMap(raw => String(raw).split(/[\r\n]+/))
+        .map(s => s.trim())
+        .filter(s => {
+          if (!s || s.startsWith('#')) return false
+          if (/^(file:|vscode-file:|vscode-resource:)/i.test(s)) return IMAGE_EXT.test(s.split('?')[0])
+          if (s.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(s)) return IMAGE_EXT.test(s)
+          return false
+        })
+    ),
+  ]
+}
+
+function isFileDrag(e) {
+  const types = [...(e.dataTransfer?.types || [])]
+  return types.some(t => /files|uri-list|resource/i.test(t))
+}
+
+function setComposerDrag(on) {
+  els.composer?.classList.toggle('drag-over', Boolean(on))
+}
+
 function send() {
   const text = els.input.value.trim()
-  if (!text || busy) return
+  if ((!text && !pendingImages.length) || busy) return
+  const images = pendingImages.map(p => ({ mime: p.mime, data: p.data, name: p.name }))
   els.input.value = ''
+  pendingImages = []
+  renderAttachList()
   autoResize()
-  vscode.postMessage({ type: 'chat', text })
+  vscode.postMessage({ type: 'chat', text, images })
 }
 
 els.btnSend.addEventListener('click', send)
 els.btnClear.addEventListener('click', () => vscode.postMessage({ type: 'clear' }))
+els.btnAttach?.addEventListener('click', () => els.fileImages?.click())
+els.fileImages?.addEventListener('change', () => {
+  addFiles(els.fileImages.files)
+  els.fileImages.value = ''
+})
 els.input.addEventListener('input', autoResize)
 els.input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) {
@@ -300,6 +458,88 @@ els.input.addEventListener('keydown', e => {
     send()
   }
 })
+els.input.addEventListener('paste', e => {
+  const fromItems = [...(e.clipboardData?.items || [])]
+    .map(item => (item.kind === 'file' ? item.getAsFile() : null))
+    .filter(Boolean)
+  const fromFiles = [...(e.clipboardData?.files || [])]
+  const files = fromItems.length ? fromItems : fromFiles
+  if (files.length) {
+    e.preventDefault()
+    addFiles(files)
+  }
+})
+let composerDragDepth = 0
+
+function onComposerDragEnter(e) {
+  if (!isFileDrag(e)) return
+  e.preventDefault()
+  composerDragDepth += 1
+  setComposerDrag(true)
+}
+
+function onComposerDragOver(e) {
+  if (!isFileDrag(e)) return
+  e.preventDefault()
+  e.dataTransfer.dropEffect = 'copy'
+}
+
+function onComposerDragLeave(e) {
+  if (!isFileDrag(e)) return
+  composerDragDepth -= 1
+  if (composerDragDepth <= 0) {
+    composerDragDepth = 0
+    setComposerDrag(false)
+  }
+}
+
+function onComposerDrop(e) {
+  if (!isFileDrag(e)) return
+  e.preventDefault()
+  e.stopPropagation()
+  composerDragDepth = 0
+  setComposerDrag(false)
+  const files = collectDroppedFiles(e.dataTransfer).filter(isImageFile)
+  if (files.length) {
+    addFiles(files)
+    return
+  }
+  const uris = collectDroppedUris(e.dataTransfer)
+  if (uris.length) vscode.postMessage({ type: 'read_images', uris })
+}
+
+els.composer?.addEventListener('dragenter', onComposerDragEnter)
+els.composer?.addEventListener('dragover', onComposerDragOver, true)
+els.composer?.addEventListener('dragleave', onComposerDragLeave)
+els.composer?.addEventListener('drop', onComposerDrop, true)
+
+window.addEventListener(
+  'dragover',
+  e => {
+    if (!isFileDrag(e)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+  },
+  true
+)
+window.addEventListener(
+  'drop',
+  e => {
+    if (!isFileDrag(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    composerDragDepth = 0
+    setComposerDrag(false)
+    const files = collectDroppedFiles(e.dataTransfer).filter(isImageFile)
+    if (files.length) {
+      addFiles(files)
+      return
+    }
+    const uris = collectDroppedUris(e.dataTransfer)
+    if (uris.length) vscode.postMessage({ type: 'read_images', uris })
+  },
+  true
+)
 
 els.messages.addEventListener('click', e => {
   const file = e.target.closest('.file-link')
@@ -321,7 +561,7 @@ window.addEventListener('message', event => {
   const msg = event.data || {}
   if (msg.type === 'user') {
     finishStreaming()
-    appendMessage('user', msg.text)
+    appendMessage('user', msg.text, { images: msg.images || [] })
     showThinking('正在思考')
   } else if (msg.type === 'assistant_delta') {
     hideThinking()
@@ -367,11 +607,28 @@ window.addEventListener('message', event => {
     streamingEl = null
     els.hitlHost.hidden = true
     els.hitlHost.innerHTML = ''
+  } else if (msg.type === 'attach_files') {
+    const raw = Array.isArray(msg.files) ? msg.files : []
+    const files = raw.map(f => {
+      const bin = atob(String(f.data || ''))
+      const arr = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
+      return new File([arr], f.name || 'image', { type: f.mime || 'image/png' })
+    })
+    addFiles(files)
   } else if (msg.type === 'status') {
-    const skills = (msg.skills || []).join(' · ') || '无 Skill'
-    els.meta.textContent = msg.error
-      ? msg.error
-      : `${msg.model || '—'} · ${skills}`
+    if (msg.needKey) {
+      els.meta.textContent = '在设置中填入 API Key 后即可开始'
+      return
+    }
+    const bits = [msg.provider, msg.model].filter(Boolean)
+    const skills = (msg.skills || []).filter(Boolean)
+    if (skills.length) bits.push(skills.join(' · '))
+    if (msg.error) {
+      els.meta.textContent = bits.length ? `${bits.slice(0, 2).join(' · ')} · ${msg.error}` : msg.error
+      return
+    }
+    els.meta.textContent = bits.join(' · ') || '已就绪'
   }
 })
 

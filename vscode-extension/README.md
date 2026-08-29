@@ -1,42 +1,38 @@
-# OpenCodex VS Code 扩展（MVP）
+# Nock
 
-把当前仓库的 **Skill 技能体系 + 流式对话 + HITL** 做成 VS Code / Cursor 侧边栏插件。
+把自然语言变成对仓库的实际操作：读代码、改文件、跑命令。Skill 自动调度，写文件和终端命令会先问你一声。
 
-Agent 需要 **写文件** 或 **跑终端命令** 时，会弹出类似 Cursor 的确认卡：**允许 / 跳过**。
+## 能做什么
 
-## 功能
-
-- 侧边栏 Chat（流式输出）
+- 对着当前项目直接下指令，流式回复
 - 自动加载工作区 `.dw/skills/*.skill.md`
 - 工具：`list_files` / `read_file` / `write_file` / `run_command`
-- `write_file`、`run_command` 强制 HITL 确认
-- 路径校验：禁止逃出工作区根目录
+- 改文件、跑命令必须点 **允许** 才会执行
+- 路径锁在工作区里，不允许逃逸
 
-## 本地运行（直接安装，推荐）
+## 安装
 
-不要用「扩展开发宿主 / F5 / 点最近项目」那套，容易丢。按下面装进 Cursor：
+下载：[http://120.26.36.96/Nock/extension.html](http://120.26.36.96/Nock/extension.html)
 
-```bash
-cd /Users/strong/Desktop/项目/dw-deep-agent/vscode-extension
-npm install && npm run compile
-npx --yes @vscode/vsce package --allow-missing-repository --skip-license
-/Applications/Cursor.app/Contents/Resources/app/bin/cursor --install-extension ./opencodex-0.1.0.vsix --force
-```
+VS Code / Cursor → 扩展 → `…` → **Install from VSIX…** → 选 `nock.vsix` → 重载窗口。
 
-然后：
-1. **完全退出并重新打开 Cursor**（或 `Cmd+Shift+P` → `Developer: Reload Window`）
-2. 打开任意文件夹（例如本仓库）
-3. 最左侧点 **OpenCodex**，或命令面板搜 `OpenCodex: Open Chat`
-4. 设置搜 `opencodex.apiKey` 填 DeepSeek Key
+设置里搜索 `Nock` 或 `codepilot.apiKey`，填入 API Key。DeepSeek Key 在这里申请：[https://platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys)。打开任意文件夹后，聊天默认在**窗口右侧**。
 
-改扩展代码后重新执行上面的 `compile` + `vsce package` + `install-extension`，再 Reload。
+## 模型接入
 
-## 试用 HITL
+走 OpenAI 兼容协议，换 Key 和 Base URL 即可。
 
-在聊天里输入例如：
+| 服务 | 获取 Key | Base URL（调用地址，不用改成申请页） | 示例模型 |
+|---|---|---|---|
+| DeepSeek | [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys) | `https://api.deepseek.com/v1` | `deepseek-chat` |
+| OpenAI | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | `https://api.openai.com/v1` | `gpt-4o` |
+
+**不能**直接填 Cursor 账号密钥，Cursor 的 Key 不是这个协议。
+
+## 试一下
 
 ```text
-请在 README.md 末尾追加一行：<!-- opencodex-hitl-demo -->
+请在 README.md 末尾追加一行：<!-- nock-hitl-demo -->
 ```
 
 或：
@@ -45,17 +41,4 @@ npx --yes @vscode/vsce package --allow-missing-repository --skip-license
 请运行命令：node -v
 ```
 
-会出现确认卡片，点 **允许** 才会执行。
-
-## 配置项
-
-| 配置 | 说明 |
-|------|------|
-| `opencodex.apiKey` | DeepSeek API Key |
-| `opencodex.model` | 默认 `deepseek-chat` |
-| `opencodex.baseUrl` | 默认 `https://api.deepseek.com/v1` |
-| `opencodex.skillsDir` | 默认 `.dw/skills` |
-
-## 说明
-
-这是可演示的 MVP，不是完整 Cursor 替代品。后续可加：多文件 diff 预览、Auto 模式、更好的终端复用等。
+会弹出确认卡，点 **允许** 才执行。

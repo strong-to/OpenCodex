@@ -13,7 +13,7 @@ const defaultSandbox = {
   verbose: true,
 }
 
-/** Demo1：基础 Skill 调用（诗词笑话） */
+/** Demo1：基础 Skill 调用 */
 export async function runBasicDemo(options?: {
   poems?: string[]
   onProgress?: ProgressFn
@@ -27,7 +27,7 @@ export async function runBasicDemo(options?: {
   onProgress?.({ stage: 'init', message: '初始化基础版 Agent...' })
 
   const agent = await createDWAgent({
-    name: '十三 OpenCodex (DeepSeek) - 基础版',
+    name: 'Nock (DeepSeek) - 基础版',
     skillsDir: '.dw/skills',
     sandbox: defaultSandbox,
     hitl: { enabled: false },
@@ -68,7 +68,7 @@ export async function runSearchDemo(options?: {
 
   const search = new TavilySearch(process.env.TAVILY_API_KEY)
   const agent = await createDWAgent({
-    name: '智能体 OpenCodex (DeepSeek) - 搜索版',
+    name: 'Nock (DeepSeek) - 搜索版',
     skillsDir: '.dw/skills',
     sandbox: defaultSandbox,
     hitl: { enabled: false },
@@ -202,7 +202,7 @@ export async function runMultiAgentDemo(options?: {
   onProgress?.({ stage: 'init', message: '初始化主智能体...' })
 
   const mainAgent = await createDWAgent({
-    name: '智能体 OpenCodex (DeepSeek) - 多智能体协作版',
+    name: 'Nock (DeepSeek) - 多智能体协作版',
     skillsDir: '.dw/skills',
     sandbox: defaultSandbox,
     hitl: { enabled: false },
@@ -250,7 +250,7 @@ export async function runMultiAgentDemo(options?: {
   onProgress?.({ stage: 'step3', message: 'Step 3：整合输出报告' })
 
   await writerAgent(
-    mainAgent,
+    mainAgent, 
     {
       '框架选型与对比': frameworkAnalysis,
       '前端工程师的 AI 发展机遇': scenarioAnalysis,

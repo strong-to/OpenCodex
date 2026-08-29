@@ -5,6 +5,14 @@ import { buildSkillsPrompt, loadSkills, type Skill } from './skillLoader'
 import { HitlBridge } from './hitlBridge'
 import { TOOL_DEFINITIONS, executeTool, lastToolOutcome, type ToolOutcome } from './tools'
 
+export type ChatImage = {
+  mime: string
+  data: string
+  name?: string
+}
+
+const VISION_MODEL = 'deepseek-v4-flash-vision-exp'
+
 export type AgentEvent =
   | { type: 'status'; message: string }
   | { type: 'assistant_delta'; delta: string }
@@ -59,7 +67,7 @@ export class OpenCodexAgent {
   private systemPrompt(): string {
     const skills = buildSkillsPrompt(this.skills)
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || ''
-    return `你是 OpenCodex，一个运行在 VS Code 里的编程智能体（DeepSeek）。你的回复风格要接近 Cursor：先给结论，再给可执行信息，不要把原始日志甩给用户。
+    return `你是 Nock，一个运行在 VS Code 里的编程智能体（DeepSeek）。你的回复风格要接近 Cursor：先给结论，再给可执行信息，不要把原始日志甩给用户。
 
 ## 工具
 - list_files / read_file / write_file / run_command / get_diagnostics
@@ -80,16 +88,45 @@ export class OpenCodexAgent {
 5. **命令成功/失败**：写清 exit code，以及用户真正需要看的那一两行。端口占用（EADDRINUSE）要说明「服务可能已经在跑」，并给出已有地址。
 6. 若还没完成用户目标，明确说还差哪一步。
 7. 用中文。需要强调的路径、URL、命令用 Markdown。
+8. 用户可能发送截图（报错、UI、代码）。请看图里的文字和界面，据此定位文件并修改。
 
 ${skills}`
   }
 
-  async run(userMessage: string, onEvent: (e: AgentEvent) => void): Promise<void> {
-    this.history.push({ role: 'user', content: userMessage })
+  async run(
+    userMessage: string,
+    onEvent: (e: AgentEvent) => void,
+    images: ChatImage[] = []
+  ): Promise<void> {
+    const pics = images.slice(0, 4)
+    const historyText = pics.length
+      ? `${userMessage}\n[附图 ${pics.length} 张${pics.map(p => (p.name ? `：${p.name}` : '')).join('')}]`
+      : userMessage
+    this.history.push({ role: 'user', content: historyText })
+
+    const userContent: OpenAI.Chat.ChatCompletionUserMessageParam['content'] = pics.length
+      ? [
+          { type: 'text', text: userMessage },
+          ...pics.map(img => ({
+            type: 'image_url' as const,
+            image_url: {
+              url: `data:${img.mime};base64,${img.data}`,
+              detail: 'high' as const,
+            },
+          })),
+        ]
+      : historyText
+
+    const model = pics.length
+      ? this.model.toLowerCase().includes('vision')
+        ? this.model
+        : VISION_MODEL
+      : this.model
 
     const messages: ChatMessage[] = [
       { role: 'system', content: this.systemPrompt() },
-      ...this.history,
+      ...this.history.slice(0, -1),
+      { role: 'user', content: userContent },
     ]
 
     const maxRounds = 8
@@ -104,13 +141,26 @@ ${skills}`
       }> = []
 
       try {
-        const stream = await this.client.chat.completions.create({
-          model: this.model,
-          messages: messages as OpenAI.Chat.ChatCompletionMessageParam[],
-          tools: TOOL_DEFINITIONS,
-          temperature: 0.3,
-          stream: true,
-        })
+        const createStream = (useTools: boolean) =>
+          this.client.chat.completions.create({
+            model,
+            messages: messages as OpenAI.Chat.ChatCompletionMessageParam[],
+            ...(useTools ? { tools: TOOL_DEFINITIONS } : {}),
+            temperature: 0.3,
+            stream: true,
+          })
+
+        let stream
+        try {
+          stream = await createStream(true)
+        } catch (firstErr) {
+          const hint = firstErr instanceof Error ? firstErr.message : String(firstErr)
+          if (pics.length && /tool|image|vision/i.test(hint)) {
+            stream = await createStream(false)
+          } else {
+            throw firstErr
+          }
+        }
 
         const toolAcc = new Map<number, { id: string; name: string; arguments: string }>()
 

@@ -30,6 +30,22 @@ fi
 
 npm run build
 
+# 打包 VS Code 插件，放到网页可下载目录
+if [ -d vscode-extension ]; then
+  mkdir -p public/downloads
+  (
+    cd vscode-extension
+    npm install
+    npm run compile
+    npx --yes @vscode/vsce package --allow-missing-repository --skip-license --out /tmp/nock.vsix
+  )
+  cp -f /tmp/nock.vsix public/downloads/nock.vsix
+  cp -f /tmp/nock.vsix public/downloads/codepilot.vsix
+  VER=$(node -p "require('./vscode-extension/package.json').version")
+  cp -f /tmp/nock.vsix "public/downloads/nock-${VER}.vsix"
+  echo "已生成 public/downloads/nock.vsix"
+fi
+
 pm2 delete opencodex-api >/dev/null 2>&1 || true
 PORT="$PORT" NODE_ENV=production pm2 start dist/server.js --name opencodex-api --cwd "$APP_DIR"
 pm2 save

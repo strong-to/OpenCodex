@@ -12,7 +12,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     vscode.commands.registerCommand('opencodex.openChat', () => {
-      provider.open()
+      void provider.open()
     })
   )
 
@@ -21,6 +21,8 @@ export function activate(context: vscode.ExtensionContext): void {
       provider.clear()
     })
   )
+
+  void provider.open()
 }
 
 export function deactivate(): void {}

@@ -9,7 +9,7 @@ import { createDWAgent } from './agent.js'
 
 async function main() {
   const agent = await createDWAgent({
-    name: '十三 OpenCodex (DeepSeek)',
+    name: 'Nock (DeepSeek)',
 
     skillsDir: '.dw/skills',
     sandbox: {
@@ -19,7 +19,7 @@ async function main() {
     },
     hitl: { enabled: true, autoApprove: false },
     systemPrompt: `
-你是十三 OpenCodex，一个专业的前端 + AI 全栈智能体，由 DeepSeek 驱动。
+你是 Nock，一个专业的前端 + AI 全栈智能体，由 DeepSeek 驱动。
 你擅长：
 - TypeScript / Vue3 / React 开发
 - Java / Spring Boot / Python 开发
@@ -30,7 +30,7 @@ async function main() {
 `,
   })
 
-  console.log('\n 十三 OpenCodex (DeepSeek) 已就绪！')
+  console.log('\n Nock (DeepSeek) 已就绪！')
   console.log(' 已加载技能：')
   agent.getSkills().forEach(s => console.log(`   - ${s.name}`))
   console.log('\n 输入你的任务（输入 exit 退出，输入 clear 清空对话历史）')

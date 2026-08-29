@@ -1,7 +1,7 @@
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
 
-/** 生产子路径 /OpenCodex；本地根路径为空 */
+/** 生产子路径 /Nock（旧路径 /OpenCodex 仍可识别）；本地根路径为空 */
 const BASE = window.__BASE__ || ''
 const apiPath = p => `${BASE}${p.startsWith('/') ? p : `/${p}`}`
 
@@ -76,7 +76,6 @@ const CODE_REVIEW_TEMPLATE = `请审查以下代码并给出优化建议：
 const SKILL_PROMPTS = {
   'code-review.skill.md': CODE_REVIEW_TEMPLATE,
   'doc-generator.skill.md': '请根据下面的需求生成一份技术文档（Markdown）：\n\n',
-  'poem-joke.skill.md': '请把下面古诗改写成现代幽默笑话：床前明月光，疑是地上霜',
   'travel.skill.md': '请帮我规划一份旅游行程：去成都玩三天怎么安排',
   'weather.skill.md': '北京今天天气怎么样，出门要带伞吗？',
 }
@@ -173,6 +172,13 @@ function renderMarkdown(text) {
   return escapeHtml(text || '').replace(/\n/g, '<br>')
 }
 
+function renderMarkdownLive(text) {
+  let src = String(text || '')
+  const fences = (src.match(/```/g) || []).length
+  if (fences % 2 === 1) src += '\n```'
+  return renderMarkdown(src)
+}
+
 function updateWelcome() {
   els.welcome.hidden = messageCount > 0
 }
@@ -206,6 +212,15 @@ function formatTime(ts) {
     return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   }
   return d.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+}
+
+function formatMsgTime(ts) {
+  const d = new Date(ts || Date.now())
+  const time = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  const now = new Date()
+  if (d.toDateString() === now.toDateString()) return time
+  const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
+  return `${weekdays[d.getDay()]} ${time}`
 }
 
 function titleFromMessages(messages) {
@@ -245,20 +260,37 @@ els.historySearch?.addEventListener('input', () => {
   renderHistoryList(els.historySearch.value)
 })
 
+function messagePlainText(node) {
+  const editing = node.querySelector('.msg-edit textarea')
+  if (editing) return editing.value.trim()
+  return (node.dataset.raw || node.querySelector('.bubble')?.innerText || '').trim()
+}
+
 function collectUiMessages() {
   const items = []
   $$('.msg', els.messages).forEach(node => {
     const role = node.classList.contains('user') ? 'user' : 'assistant'
-    const bubble = node.querySelector('.bubble')
-    const content = bubble?.innerText?.trim() || ''
-    if (content) items.push({ role, content })
+    const content = messagePlainText(node)
+    if (content) {
+      const at = Number(node.dataset.at)
+      items.push({ role, content, ...(at ? { at } : {}) })
+    }
   })
   return items
 }
 
 function persistCurrentSession() {
   const messages = collectUiMessages()
-  if (!messages.length) return
+
+  if (!messages.length) {
+    if (currentSessionId) {
+      sessions = sessions.filter(s => s.id !== currentSessionId)
+      currentSessionId = null
+      saveSessions()
+      renderHistoryList(els.historySearch?.value || '')
+    }
+    return
+  }
 
   if (!currentSessionId) {
     currentSessionId = `s_${Date.now()}`
@@ -291,7 +323,7 @@ function renderMessages(messages) {
   els.messages.innerHTML = ''
   messageCount = 0
   for (const m of messages) {
-    appendMessage(m.role, m.content, { streaming: false })
+    appendMessage(m.role, m.content, { streaming: false, at: m.at })
   }
   updateWelcome()
 }
@@ -336,53 +368,223 @@ $$('[data-nav="chat"]').forEach(btn => {
   btn.addEventListener('click', startNewChat)
 })
 
-function appendMessage(role, content, { streaming = false, filesWritten = [] } = {}) {
+function iconBtn(cls, title, svg) {
+  return `<button type="button" class="icon-btn ${cls}" title="${title}" aria-label="${title}">${svg}</button>`
+}
+
+const ICONS = {
+  copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg>',
+  share: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 7l5 5-5 5"/><path d="M4 12h16"/></svg>',
+  edit: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4 11.5-11.5z"/></svg>',
+  trash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 13h10l1-13"/></svg>',
+}
+
+async function copyText(text) {
+  const value = String(text || '').trim()
+  if (!value) return
+  try {
+    await navigator.clipboard.writeText(value)
+    toast('已复制到剪贴板')
+  } catch {
+    toast('复制失败', 'err')
+  }
+}
+
+async function shareText(text) {
+  const value = String(text || '').trim()
+  if (!value) return
+  try {
+    if (navigator.share) {
+      await navigator.share({ text: value })
+      return
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return
+  }
+  try {
+    await navigator.clipboard.writeText(value)
+    toast('已复制，可粘贴转发')
+  } catch {
+    toast('转发失败', 'err')
+  }
+}
+
+function cancelAllEdits() {
+  $$('.msg.user.editing', els.messages).forEach(exitEditMode)
+}
+
+function currentEditWrap() {
+  return $('.msg.user.editing', els.messages)
+}
+
+function exitEditMode(wrap) {
+  wrap.classList.remove('editing')
+  wrap.querySelector('.msg-edit')?.remove()
+  const bubble = wrap.querySelector('.bubble')
+  const toolbar = wrap.querySelector('.msg-toolbar')
+  const block = wrap.querySelector('.msg-user-block')
+  if (bubble) bubble.hidden = false
+  if (toolbar) toolbar.hidden = false
+  if (block) block.style.width = ''
+}
+
+function refreshMessageCount() {
+  messageCount = $$('.msg', els.messages).length
+  updateWelcome()
+}
+
+async function syncServerHistory(messages) {
+  try {
+    await api('/api/chat/history', {
+      method: 'POST',
+      body: JSON.stringify({ messages: messages.map(({ role, content }) => ({ role, content })) }),
+    })
+  } catch (err) {
+    toast(err.message, 'err')
+  }
+}
+
+function removeFollowingMessages(wrap) {
+  while (wrap.nextElementSibling) wrap.nextElementSibling.remove()
+}
+
+function enterEditMode(wrap) {
+  if (busy || wrap.classList.contains('editing')) return
+  cancelAllEdits()
+  const raw = wrap.dataset.raw || wrap.querySelector('.bubble')?.innerText || ''
+  const bubble = wrap.querySelector('.bubble')
+  const toolbar = wrap.querySelector('.msg-toolbar')
+  const block = wrap.querySelector('.msg-user-block')
+  const lockWidth = Math.ceil((bubble || block).getBoundingClientRect().width)
+  wrap.classList.add('editing')
+  if (block && lockWidth) block.style.width = `${lockWidth}px`
+  if (bubble) bubble.hidden = true
+  if (toolbar) toolbar.hidden = true
+
+  const editor = document.createElement('div')
+  editor.className = 'msg-edit'
+  editor.innerHTML = `<textarea rows="1"></textarea>`
+  const textarea = editor.querySelector('textarea')
+  textarea.value = raw
+  ;(block || wrap).appendChild(editor)
+  const fit = () => {
+    textarea.style.height = 'auto'
+    textarea.style.height = `${textarea.scrollHeight}px`
+  }
+  textarea.focus()
+  textarea.setSelectionRange(textarea.value.length, textarea.value.length)
+  fit()
+  textarea.addEventListener('input', fit)
+  textarea.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      els.chatForm.requestSubmit()
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      exitEditMode(wrap)
+    }
+  })
+}
+
+async function submitEditedMessage(wrap, text) {
+  if (!text || busy) return
+  wrap.dataset.raw = text
+  wrap.dataset.at = String(Date.now())
+  const bubble = wrap.querySelector('.bubble')
+  if (bubble) bubble.innerHTML = renderMarkdown(text)
+  const timeEl = wrap.querySelector('.msg-time')
+  if (timeEl) timeEl.textContent = formatMsgTime(Number(wrap.dataset.at))
+  exitEditMode(wrap)
+  removeFollowingMessages(wrap)
+  refreshMessageCount()
+  persistCurrentSession()
+  const prior = []
+  for (const node of $$('.msg', els.messages)) {
+    if (node === wrap) break
+    prior.push({
+      role: node.classList.contains('user') ? 'user' : 'assistant',
+      content: messagePlainText(node),
+    })
+  }
+  await syncServerHistory(prior.filter(m => m.content))
+  streamChat(text, { skipUser: true })
+}
+
+async function deleteUserTurn(wrap) {
+  if (busy) return
+  if (!window.confirm('删除这条消息？其后的回复也会一起去掉。')) return
+  removeFollowingMessages(wrap)
+  wrap.remove()
+  refreshMessageCount()
+  persistCurrentSession()
+  await syncServerHistory(collectUiMessages())
+}
+
+function appendMessage(role, content, { streaming = false, filesWritten = [], at } = {}) {
   messageCount += 1
   updateWelcome()
 
   const wrap = document.createElement('article')
   wrap.className = `msg ${role}`
-  const name = role === 'user' ? '你' : 'OpenCodex'
-  const avatar = role === 'user' ? '你' : 'OC'
+  wrap.dataset.raw = content || ''
+  wrap.dataset.at = String(at || Date.now())
+  const name = role === 'user' ? '你' : 'Nock'
+  const avatar = role === 'user' ? '你' : 'N'
 
-  wrap.innerHTML = `
-    <div class="msg-head">
-      <span class="avatar">${avatar}</span>
-      <span class="name">${name}</span>
-      <div class="msg-actions">
-        <button type="button" class="icon-btn btn-copy" title="复制" aria-label="复制">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg>
-        </button>
+  if (role === 'user') {
+    wrap.innerHTML = `
+      <div class="msg-user-block">
+        <div class="bubble"></div>
+        <div class="msg-toolbar">
+          <span class="msg-time">${escapeHtml(formatMsgTime(Number(wrap.dataset.at)))}</span>
+          ${iconBtn('btn-copy', '复制', ICONS.copy)}
+          ${iconBtn('btn-share', '转发', ICONS.share)}
+          ${iconBtn('btn-edit', '修改', ICONS.edit)}
+          ${iconBtn('btn-delete', '删除', ICONS.trash)}
+        </div>
       </div>
-    </div>
-    <div class="bubble"></div>
-  `
+    `
+  } else {
+    wrap.innerHTML = `
+      <div class="msg-head">
+        <span class="avatar">${avatar}</span>
+        <span class="name">${name}</span>
+      </div>
+      <div class="bubble"></div>
+      <div class="msg-toolbar">
+        ${iconBtn('btn-copy', '复制', ICONS.copy)}
+      </div>
+    `
+  }
 
   const bubble = wrap.querySelector('.bubble')
-  const copyBtn = wrap.querySelector('.btn-copy')
-
   if (streaming) {
     bubble.dataset.streaming = '1'
-    bubble.textContent = content
+    bubble.innerHTML = renderMarkdownLive(content)
   } else {
     bubble.innerHTML = renderMarkdown(content)
   }
 
-  copyBtn.addEventListener('click', async () => {
-    const text = bubble.innerText || bubble.textContent || ''
-    try {
-      await navigator.clipboard.writeText(text)
-      toast('已复制到剪贴板')
-    } catch {
-      toast('复制失败', 'err')
-    }
+  wrap.querySelectorAll('.btn-copy').forEach(btn => {
+    btn.addEventListener('click', () => copyText(messagePlainText(wrap)))
   })
+  wrap.querySelector('.btn-share')?.addEventListener('click', () => shareText(messagePlainText(wrap)))
+  wrap.querySelector('.btn-edit')?.addEventListener('click', () => enterEditMode(wrap))
+  wrap.querySelector('.btn-delete')?.addEventListener('click', () => deleteUserTurn(wrap))
+  if (role === 'user') {
+    bubble.addEventListener('click', () => {
+      if (busy || wrap.classList.contains('editing')) return
+      if (window.getSelection()?.toString()) return
+      enterEditMode(wrap)
+    })
+  }
 
   if (filesWritten?.length) {
     const tag = document.createElement('div')
     tag.className = 'files-tag'
     tag.innerHTML = filesWritten.map(f => `<span>${escapeHtml(f)}</span>`).join('')
-    wrap.appendChild(tag)
+            wrap.appendChild(tag)
   }
 
   els.messages.appendChild(wrap)
@@ -406,8 +608,10 @@ async function loadStatus() {
     els.statusDot.className = 'dot ok'
     els.statusText.textContent = data.name || '已连接'
     els.modelChip.textContent = data.model || '—'
-    els.tavilyChip.textContent = data.hasTavily ? 'Tavily 可用' : 'Tavily 未配置'
-    els.tavilyChip.classList.toggle('on', Boolean(data.hasTavily))
+    if (els.tavilyChip) {
+      els.tavilyChip.textContent = data.hasTavily ? 'Tavily 可用' : 'Tavily 未配置'
+      els.tavilyChip.classList.toggle('on', Boolean(data.hasTavily))
+    }
   } catch (err) {
     els.statusDot.className = 'dot err'
     els.statusText.textContent = '连接失败'
@@ -440,18 +644,6 @@ async function loadSkills() {
   }
 }
 
-function wrapBubbleLines(text, maxChars = 20) {
-  const s = String(text || '')
-    .replace(/\s+/g, ' ')
-    .trim()
-  if (!s) return '暂无说明'
-  const lines = []
-  for (let i = 0; i < s.length; i += maxChars) {
-    lines.push(s.slice(i, i + maxChars))
-  }
-  return lines.join('\n')
-}
-
 function renderWelcomeSkills(skills) {
   if (!els.welcomeSkills) return
   els.welcomeSkills.innerHTML = ''
@@ -460,20 +652,12 @@ function renderWelcomeSkills(skills) {
     return
   }
   for (const skill of skills) {
-    const wrap = document.createElement('div')
-    wrap.className = 'suggest-chip-wrap'
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = 'suggest-chip'
     btn.textContent = skill.name
-    const tip = document.createElement('div')
-    tip.className = 'chip-bubble'
-    tip.textContent = wrapBubbleLines(skill.description || '', 20)
-    tip.setAttribute('role', 'tooltip')
-    wrap.appendChild(btn)
-    wrap.appendChild(tip)
     btn.addEventListener('click', () => fillSkillPrompt(skill))
-    els.welcomeSkills.appendChild(wrap)
+    els.welcomeSkills.appendChild(btn)
   }
 }
 
@@ -629,6 +813,12 @@ async function openFile(filename) {
   }
 }
 
+function insertBeforeToolbar(wrap, node) {
+  const toolbar = wrap.querySelector('.msg-toolbar')
+  if (toolbar) wrap.insertBefore(node, toolbar)
+  else wrap.appendChild(node)
+}
+
 function appendSecurityNote(wrap, files) {
   const note = document.createElement('div')
   note.className = 'security-note'
@@ -640,7 +830,7 @@ function appendSecurityNote(wrap, files) {
     <span class="sec-step done">写入 output/</span>
     <div class="sec-files">${files.map(f => `<code>output/${escapeHtml(f)}</code>`).join(' ')}</div>
   `
-  wrap.appendChild(note)
+  insertBeforeToolbar(wrap, note)
 }
 
 function bindSectionFold(btn, section, { expandTitle, collapseTitle }) {
@@ -655,11 +845,6 @@ function bindSectionFold(btn, section, { expandTitle, collapseTitle }) {
 bindSectionFold(els.btnHistoryFold, els.historySection, {
   expandTitle: '展开会话列表',
   collapseTitle: '折叠会话列表',
-})
-
-bindSectionFold(els.btnSandboxFold, els.sandboxSection, {
-  expandTitle: '展开文件列表',
-  collapseTitle: '折叠文件列表',
 })
 
 els.hitlApprove.addEventListener('click', () => respondHitl(true))
@@ -686,8 +871,8 @@ function parseSseBlocks(buffer, onEvent) {
   return rest
 }
 
-async function streamChat(message) {
-  appendMessage('user', message)
+async function streamChat(message, { skipUser = false } = {}) {
+  if (!skipUser) appendMessage('user', message)
   const { bubble, wrap } = appendMessage('assistant', '', { streaming: true })
   let full = ''
 
@@ -715,7 +900,7 @@ async function streamChat(message) {
       buffer = parseSseBlocks(buffer, (event, data) => {
         if (event === 'chunk') {
           full += data.delta || ''
-          bubble.textContent = full
+          bubble.innerHTML = renderMarkdownLive(full)
           els.messages.scrollTop = els.messages.scrollHeight
         } else if (event === 'hitl') {
           showHitl(data.id, data)
@@ -737,7 +922,7 @@ async function streamChat(message) {
             tag.innerHTML = data.filesWritten
               .map(f => `<button type="button" class="file-chip" data-file="${escapeHtml(f)}">${escapeHtml(f)}</button>`)
               .join('')
-            wrap.appendChild(tag)
+            insertBeforeToolbar(wrap, tag)
             tag.querySelectorAll('[data-file]').forEach(btn => {
               btn.addEventListener('click', () => openFile(btn.dataset.file))
             })
@@ -767,11 +952,29 @@ async function streamChat(message) {
 
 els.chatForm.addEventListener('submit', e => {
   e.preventDefault()
+  if (busy) return
+  const editing = currentEditWrap()
+  if (editing) {
+    const text = editing.querySelector('.msg-edit textarea')?.value.trim()
+    if (!text) return
+    submitEditedMessage(editing, text)
+    return
+  }
   const message = els.chatInput.value.trim()
-  if (!message || busy) return
+  if (!message) return
   els.chatInput.value = ''
   autoResizeTextarea()
   streamChat(message)
+})
+
+document.addEventListener('pointerdown', e => {
+  const editing = currentEditWrap()
+  if (!editing) return
+  const t = e.target
+  if (!(t instanceof Node)) return
+  if (editing.contains(t)) return
+  if (els.btnSend?.contains(t) || (t instanceof Element && t.closest('.send-btn'))) return
+  exitEditMode(editing)
 })
 
 els.chatInput.addEventListener('keydown', e => {
@@ -923,4 +1126,4 @@ els.btnCopyFile?.addEventListener('click', async () => {
 
 loadSessions()
 renderHistoryList()
-await Promise.all([loadStatus(), loadSkills(), loadFiles()])
+await Promise.all([loadStatus(), loadSkills()])

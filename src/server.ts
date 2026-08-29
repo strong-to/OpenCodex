@@ -7,6 +7,7 @@ import 'dotenv/config'
 import express from 'express'
 import cors from 'cors'
 import path from 'path'
+import fs from 'fs'
 import { fileURLToPath } from 'url'
 import { createDWAgent, type DWAgent } from './agent.js'
 import { TavilySearch } from './tools/tavily-search.js'
@@ -19,6 +20,33 @@ const publicDir = path.resolve(process.cwd(), 'public')
 const app = express()
 app.use(cors())
 app.use(express.json({ limit: '2mb' }))
+
+const downloadsDir = path.join(publicDir, 'downloads')
+
+function latestVsixPath(): string | null {
+  const stable =
+    [path.join(downloadsDir, 'nock.vsix'), path.join(downloadsDir, 'codepilot.vsix')].find(p =>
+      fs.existsSync(p)
+    ) || ''
+  if (stable) return stable
+  if (!fs.existsSync(downloadsDir)) return null
+  const files = fs
+    .readdirSync(downloadsDir)
+    .filter(name => name.endsWith('.vsix'))
+    .sort()
+  return files.length ? path.join(downloadsDir, files[files.length - 1]) : null
+}
+
+app.get(['/downloads/nock.vsix', '/downloads/codepilot.vsix'], (req, res) => {
+  const file = latestVsixPath()
+  if (!file) {
+    res.status(404).type('text/plain').send('插件包尚未上传，请稍后再试')
+    return
+  }
+  const name = req.path.endsWith('codepilot.vsix') ? 'codepilot.vsix' : 'nock.vsix'
+  res.download(file, name)
+})
+
 app.use(express.static(publicDir))
 
 let agent: DWAgent | null = null
@@ -73,7 +101,7 @@ async function ensureAgent(): Promise<DWAgent> {
   if (initError) throw new Error(initError)
 
   agent = await createDWAgent({
-    name: '十三 OpenCodex (DeepSeek)',
+    name: 'Nock (DeepSeek)',
 
     skillsDir: '.dw/skills',
     sandbox: {
@@ -88,7 +116,7 @@ async function ensureAgent(): Promise<DWAgent> {
       confirmFn: webConfirmFn,
     },
     systemPrompt: `
-你是十三 OpenCodex，一个专业的前端 + AI 全栈智能体，由 DeepSeek 驱动。
+你是 Nock，一个专业的前端 + AI 全栈智能体，由 DeepSeek 驱动。
 你擅长：
 - TypeScript / Vue3 / React 开发
 - Java / Spring Boot / Python 开发
@@ -423,8 +451,12 @@ app.post('/api/demo/multi', async (req, res) => {
   }
 })
 
-// SPA fallback
-app.get('*', (_req, res) => {
+// SPA fallback：带扩展名的路径（如 .vsix）不要回退成首页
+app.get('*', (req, res) => {
+  if (path.extname(req.path)) {
+    res.status(404).type('text/plain').send('Not found')
+    return
+  }
   res.sendFile(path.join(publicDir, 'index.html'))
 })
 
@@ -438,9 +470,19 @@ async function start() {
     console.error('   服务仍会启动，但 API 可能不可用，请检查 .env\n')
   }
 
-  app.listen(PORT, () => {
-    console.log(`\n OpenCodex Web 工作台：http://localhost:${PORT}`)
+  const server = app.listen(PORT, () => {
+    console.log(`\n Nock Web 工作台：http://localhost:${PORT}`)
     console.log(` 静态目录：${publicDir}\n`)
+  })
+
+  // 端口被占用时优雅退出，避免进程崩溃
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`\n⚠️  端口 ${PORT} 已被占用，服务可能已在运行。`)
+      console.error(`   若需启动新实例，请用其他端口：PORT=3001 npm run web\n`)
+      process.exit(0)
+    }
+    throw err
   })
 }
 

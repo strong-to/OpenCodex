@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>安装 Nock 到 VS Code</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script>
+    window.__BASE__ = (location.pathname.match(/^(\/Nock|\/OpenCodex)(?=\/|$)/) || [])[1] || ''
+  </script>
+</head>
+<body class="page-docs">
+  <main class="ext-page">
+    <p><a class="text-btn" href="./">← 返回工作台</a></p>
+    <h1>安装 Nock 插件</h1>
+    <p class="lead">
+      不上应用商店。下载这个 <code>.vsix</code> 安装包，在 VS Code 或 Cursor 里本地安装即可，不需要对方电脑上有这份源码。
+    </p>
+
+    <div class="ext-actions">
+      <a class="btn primary" href="./downloads/nock.vsix" download="nock.vsix">下载 Nock.vsix</a>
+    </div>
+
+    <ol class="ext-steps">
+      <li>
+        <strong>下载安装包</strong>
+        <p>点上面的按钮，或把这个地址发给对方，浏览器打开即可下载：</p>
+        <pre id="downloadUrl"></pre>
+      </li>
+      <li>
+        <strong>安装到 VS Code</strong>
+        <p>打开 VS Code → 左侧扩展 → 右上角 <code>…</code> → <b>Install from VSIX…</b> → 选刚下的文件。</p>
+        <p>也可以在终端执行（把路径换成实际下载位置）：</p>
+        <pre>code --install-extension ~/Downloads/nock.vsix</pre>
+      </li>
+      <li>
+        <strong>若用 Cursor</strong>
+        <pre>cursor --install-extension ~/Downloads/nock.vsix</pre>
+        <p>然后命令面板执行 <code>Developer: Reload Window</code>。</p>
+      </li>
+      <li>
+        <strong>填 API Key</strong>
+        <p>设置里搜索 <code>Nock</code> 或 <code>codepilot.apiKey</code>，填入 DeepSeek Key（在 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a> 申请）。打开任意文件夹后即可在右侧聊天。</p>
+      </li>
+    </ol>
+  </main>
+  <script>
+    const base = window.__BASE__ || ''
+    const url = location.origin + base + '/downloads/nock.vsix'
+    document.getElementById('downloadUrl').textContent = url
+  </script>
+</body>
+</html>

@@ -55,11 +55,12 @@ export function createSandbox(config: SandboxConfig): SandboxContext {
   }
 
   /**
-   * 安全校验：目标路径必须在工作区内
+   * 安全校验：目标路径必须在输出目录内
+   * 使用路径分隔符边界判断，防止 `..` 穿越和前缀伪造（如 output-evil）
    */
   function isPathSafe(targetPath: string): boolean {
     const resolved = path.resolve(outputPath, targetPath)
-    return resolved.startsWith(outputPath)
+    return resolved === outputPath || resolved.startsWith(outputPath + path.sep)
   }
 
   /**

@@ -388,6 +388,7 @@ body {
 }
 
 .composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
@@ -395,7 +396,7 @@ body {
   border-radius: var(--composer-radius);
   padding: 0.7rem 0.75rem 0.5rem;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
 
 .composer:focus-within {
@@ -403,6 +404,29 @@ body {
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent),
     0 10px 28px rgba(0, 0, 0, 0.18);
+}
+
+.composer.drag-over {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 10px 28px rgba(0, 0, 0, 0.18);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+}
+
+.composer.drag-over::after {
+  content: '松开以添加图片';
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--card) 72%, transparent);
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 2;
 }
 
 .composer textarea {
@@ -432,6 +456,83 @@ body {
   box-shadow: none !important;
   background: transparent !important;
   opacity: 1;
+}
+
+.attach-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.attach-chip {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.attach-chip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.attach-chip .rm {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 1.1rem;
+  height: 1.1rem;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.composer-left {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.attach-btn {
+  width: 1.85rem;
+  height: 1.85rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.attach-btn:hover {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+.msg.user .thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.45rem 0 0 0;
+  padding-left: 0;
+}
+
+.msg.user .thumbs img {
+  max-height: 110px;
+  max-width: 160px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  display: block;
 }
 
 .composer-bar {

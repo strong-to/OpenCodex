@@ -1,4 +1,4 @@
-# 智能体 OpenCodex — Deep Agent 实战项目（DeepSeek 版）
+# 智能体 Nock — Deep Agent 实战项目（DeepSeek 版）
 
 > 第三讲配套代码：基于 DeepSeek + TypeScript 实现通用型智能体
 > DeepSeek 兼容 OpenAI 接口，直接用 `openai` SDK 接入，无需额外依赖
@@ -12,7 +12,6 @@
 deep-agent-demo/
 ├── .dw/
 │   └── skills/                      # Skill 技能文件目录（.dw 是你的个人工作区标识）
-│       ├── poem-joke.skill.md       # 诗词笑话生成器
 │       ├── code-review.skill.md     # 代码审查助手
 │       └── doc-generator.skill.md   # 技术文档生成器
 ├── src/
@@ -123,7 +122,7 @@ const response = await client.chat.completions.create({
 
 Skill 加载 → DeepSeek 识别触发条件 → 输出结果
 
-输入诗词，Agent 自动调用「唐宋诗词笑话生成器」Skill，不需要 Tavily Key。
+输入任务，Agent 自动匹配已加载 Skill 并输出结果，不需要 Tavily Key。
 
 ```bash
 npm run demo:basic
@@ -237,7 +236,7 @@ const result = await agent.invokeStream('任务描述')
 cd vscode-extension && npm install && npm run compile
 ```
 
-在 Cursor/VS Code 打开本仓库后按 **F5**（配置名：`Run OpenCodex Extension`），在新窗口侧边栏打开 OpenCodex，配置 `opencodex.apiKey` 后即可试用。详见 [vscode-extension/README.md](./vscode-extension/README.md)。
+在 Cursor/VS Code 打开本仓库后按 **F5**（配置名：`Run Nock Extension`），在新窗口**右侧**打开 Nock，配置 `codepilot.apiKey` 后即可试用。详见 [vscode-extension/README.md](./vscode-extension/README.md)。
 
 ---
 

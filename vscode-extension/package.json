@@ -1,8 +1,8 @@
 {
   "name": "opencodex",
-  "displayName": "OpenCodex",
-  "description": "DeepSeek Agent with Skill system, streaming chat, and HITL confirmations for file edits / terminal commands",
-  "version": "0.1.2",
+  "displayName": "Nock",
+  "description": "读仓库、改代码、跑命令。Skill 自动调度，高风险操作需你确认。",
+  "version": "0.1.9",
   "publisher": "opencodex",
   "icon": "media/icon.png",
   "engines": {
@@ -11,59 +11,58 @@
   "categories": ["AI", "Chat", "Other"],
   "activationEvents": [
     "onStartupFinished",
-    "onView:opencodex.chatView",
     "onCommand:opencodex.openChat"
   ],
   "main": "./out/extension.js",
   "contributes": {
-    "commands": [
-      {
-        "command": "opencodex.openChat",
-        "title": "OpenCodex: Open Chat",
-        "icon": "$(comment-discussion)"
-      },
-      {
-        "command": "opencodex.clearChat",
-        "title": "OpenCodex: Clear Chat"
-      }
-    ],
     "viewsContainers": {
-      "activitybar": [
+      "secondarySidebar": [
         {
-          "id": "opencodex",
-          "title": "OpenCodex",
+          "id": "codepilot",
+          "title": "Nock",
           "icon": "media/icon.svg"
         }
       ]
     },
     "views": {
-      "opencodex": [
+      "codepilot": [
         {
           "type": "webview",
           "id": "opencodex.chatView",
-          "name": "聊天"
+          "name": "Nock"
         }
       ]
     },
+    "commands": [
+      {
+        "command": "opencodex.openChat",
+        "title": "Nock: Open Chat",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "opencodex.clearChat",
+        "title": "Nock: Clear Chat"
+      }
+    ],
     "configuration": {
-      "title": "OpenCodex",
+      "title": "Nock",
       "properties": {
-        "opencodex.apiKey": {
+        "codepilot.apiKey": {
           "type": "string",
           "default": "",
-          "description": "DeepSeek API Key（也可使用环境变量 DEEPSEEK_API_KEY）"
+          "description": "API Key。DeepSeek 在 https://platform.deepseek.com/api_keys 申请；也可用 OpenAI 等兼容 Key。不支持 Cursor 账号密钥。"
         },
-        "opencodex.model": {
+        "codepilot.model": {
           "type": "string",
           "default": "deepseek-chat",
-          "description": "模型名称"
+          "description": "模型 ID。DeepSeek 用 deepseek-chat，OpenAI 用 gpt-4o 等。"
         },
-        "opencodex.baseUrl": {
+        "codepilot.baseUrl": {
           "type": "string",
           "default": "https://api.deepseek.com/v1",
-          "description": "OpenAI 兼容 API Base URL"
+          "description": "OpenAI 兼容接口地址。DeepSeek：https://api.deepseek.com/v1 ；OpenAI：https://api.openai.com/v1"
         },
-        "opencodex.skillsDir": {
+        "codepilot.skillsDir": {
           "type": "string",
           "default": ".dw/skills",
           "description": "相对工作区根目录的 Skill 目录"

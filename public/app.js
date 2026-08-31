@@ -26,6 +26,10 @@ const els = {
   chatForm: $('#chatForm'),
   chatInput: $('#chatInput'),
   btnSend: $('#btnSend'),
+  btnAttach: $('#btnAttach'),
+  fileImages: $('#fileImages'),
+  attachList: $('#attachList'),
+  composer: $('#chatForm'),
   btnClear: $('#btnClear'),
   btnToggleSidebar: $('#btnToggleSidebar'),
   btnOpenSidebar: $('#btnOpenSidebar'),
@@ -80,6 +84,8 @@ const SKILL_PROMPTS = {
   'weather.skill.md': '北京今天天气怎么样，出门要带伞吗？',
 }
 
+/** @type {Array<{id:string,name:string,mime:string,data:string,dataUrl:string}>} */
+let pendingImages = []
 let busy = false
 let pendingHitlId = null
 let messageCount = 0
@@ -191,6 +197,125 @@ function autoResizeTextarea() {
 
 els.chatInput.addEventListener('input', autoResizeTextarea)
 
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|heic|heif)$/i
+
+function isImageFile(file) {
+  if (!file) return false
+  if (file.type && file.type.startsWith('image/')) return true
+  return IMAGE_EXT.test(file.name || '')
+}
+
+function fileToImage(file) {
+  return new Promise((resolve, reject) => {
+    if (!isImageFile(file)) {
+      reject(new Error('不是图片'))
+      return
+    }
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('读取失败'))
+    reader.onload = () => {
+      const src = String(reader.result || '')
+      const img = new Image()
+      img.onload = () => {
+        const max = 1280
+        let w = img.width
+        let h = img.height
+        if (w > max || h > max) {
+          const scale = max / Math.max(w, h)
+          w = Math.round(w * scale)
+          h = Math.round(h * scale)
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0, w, h)
+        const mime = file.type === 'image/png' ? 'image/png' : 'image/jpeg'
+        const dataUrl = canvas.toDataURL(mime, 0.82)
+        resolve({
+          id: `img_${Date.now()}_${Math.random().toString(16).slice(2)}`,
+          name: file.name || 'image',
+          mime,
+          data: dataUrl.split(',')[1] || '',
+          dataUrl,
+        })
+      }
+      img.onerror = () => reject(new Error('图片无法解析，请改用 JPG 或 PNG'))
+      img.src = src
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+function renderAttachList() {
+  if (!els.attachList) return
+  if (!pendingImages.length) {
+    els.attachList.hidden = true
+    els.attachList.innerHTML = ''
+    return
+  }
+  els.attachList.hidden = false
+  els.attachList.innerHTML = pendingImages
+    .map(
+      img =>
+        `<div class="attach-chip"><img src="${img.dataUrl}" alt=""><button type="button" class="rm" data-id="${img.id}" aria-label="移除">×</button></div>`
+    )
+    .join('')
+  els.attachList.querySelectorAll('.rm').forEach(btn => {
+    btn.addEventListener('click', () => {
+      pendingImages = pendingImages.filter(p => p.id !== btn.getAttribute('data-id'))
+      renderAttachList()
+    })
+  })
+}
+
+async function addFiles(fileList) {
+  const files = [...(fileList || [])].filter(isImageFile)
+  if (!files.length) {
+    toast('请选择图片', 'err')
+    return
+  }
+  for (const file of files) {
+    if (pendingImages.length >= 4) {
+      toast('一次最多 4 张图')
+      break
+    }
+    try {
+      pendingImages.push(await fileToImage(file))
+    } catch (err) {
+      toast(err.message || '图片添加失败', 'err')
+    }
+  }
+  renderAttachList()
+}
+
+els.btnAttach?.addEventListener('click', () => els.fileImages?.click())
+els.fileImages?.addEventListener('change', () => {
+  addFiles(els.fileImages.files)
+  els.fileImages.value = ''
+})
+
+els.composer?.addEventListener('paste', e => {
+  const files = [...(e.clipboardData?.files || [])].filter(isImageFile)
+  if (!files.length) return
+  e.preventDefault()
+  addFiles(files)
+})
+
+els.composer?.addEventListener('dragover', e => {
+  if (![...(e.dataTransfer?.types || [])].some(t => /files/i.test(t))) return
+  e.preventDefault()
+  els.composer.classList.add('drag-over')
+})
+els.composer?.addEventListener('dragleave', () => els.composer.classList.remove('drag-over'))
+els.composer?.addEventListener('drop', e => {
+  els.composer.classList.remove('drag-over')
+  const files = [...(e.dataTransfer?.files || [])]
+  if (!files.length) return
+  e.preventDefault()
+  addFiles(files)
+})
+
 function loadSessions() {
   try {
     sessions = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
@@ -263,7 +388,10 @@ els.historySearch?.addEventListener('input', () => {
 function messagePlainText(node) {
   const editing = node.querySelector('.msg-edit textarea')
   if (editing) return editing.value.trim()
-  return (node.dataset.raw || node.querySelector('.bubble')?.innerText || '').trim()
+  const text = (node.dataset.raw || node.querySelector('.bubble')?.innerText || '').trim()
+  const hasImgs = Boolean(node.querySelector('.msg-images img'))
+  if (hasImgs && !/\[附图/.test(text)) return text ? `${text}\n[附图]` : '[附图]'
+  return text
 }
 
 function collectUiMessages() {
@@ -519,7 +647,7 @@ async function deleteUserTurn(wrap) {
   await syncServerHistory(collectUiMessages())
 }
 
-function appendMessage(role, content, { streaming = false, filesWritten = [], at } = {}) {
+function appendMessage(role, content, { streaming = false, filesWritten = [], at, images = [] } = {}) {
   messageCount += 1
   updateWelcome()
 
@@ -564,6 +692,18 @@ function appendMessage(role, content, { streaming = false, filesWritten = [], at
     bubble.innerHTML = renderMarkdown(content)
   }
 
+  if (role === 'user' && images.length) {
+    const row = document.createElement('div')
+    row.className = 'msg-images'
+    for (const src of images) {
+      const img = document.createElement('img')
+      img.src = src
+      img.alt = ''
+      row.appendChild(img)
+    }
+    bubble.prepend(row)
+  }
+
   wrap.querySelectorAll('.btn-copy').forEach(btn => {
     btn.addEventListener('click', () => copyText(messagePlainText(wrap)))
   })
@@ -571,7 +711,8 @@ function appendMessage(role, content, { streaming = false, filesWritten = [], at
   wrap.querySelector('.btn-edit')?.addEventListener('click', () => enterEditMode(wrap))
   wrap.querySelector('.btn-delete')?.addEventListener('click', () => deleteUserTurn(wrap))
   if (role === 'user') {
-    bubble.addEventListener('click', () => {
+    bubble.addEventListener('click', e => {
+      if (e.target instanceof Element && e.target.closest('img')) return
       if (busy || wrap.classList.contains('editing')) return
       if (window.getSelection()?.toString()) return
       enterEditMode(wrap)
@@ -869,8 +1010,9 @@ function parseSseBlocks(buffer, onEvent) {
   return rest
 }
 
-async function streamChat(message, { skipUser = false } = {}) {
-  if (!skipUser) appendMessage('user', message)
+async function streamChat(message, { skipUser = false, images = [] } = {}) {
+  const thumbs = images.map(img => img.dataUrl || `data:${img.mime};base64,${img.data}`)
+  if (!skipUser) appendMessage('user', message, { images: thumbs })
   const { bubble, wrap } = appendMessage('assistant', '', { streaming: true })
   let full = ''
 
@@ -879,7 +1021,10 @@ async function streamChat(message, { skipUser = false } = {}) {
     const res = await fetch(apiPath('/api/chat/stream'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({
+        message,
+        images: images.map(img => ({ mime: img.mime, data: img.data, name: img.name })),
+      }),
     })
 
     if (!res.ok) {
@@ -959,10 +1104,13 @@ els.chatForm.addEventListener('submit', e => {
     return
   }
   const message = els.chatInput.value.trim()
-  if (!message) return
+  const images = pendingImages.slice()
+  if (!message && !images.length) return
   els.chatInput.value = ''
+  pendingImages = []
+  renderAttachList()
   autoResizeTextarea()
-  streamChat(message)
+  streamChat(message || (images.length ? '请看图' : ''), { images })
 })
 
 document.addEventListener('pointerdown', e => {
@@ -971,7 +1119,7 @@ document.addEventListener('pointerdown', e => {
   const t = e.target
   if (!(t instanceof Node)) return
   if (editing.contains(t)) return
-  if (els.btnSend?.contains(t) || (t instanceof Element && t.closest('.send-btn'))) return
+  if (els.btnSend?.contains(t) || (t instanceof Element && t.closest('.send-btn, .attach-btn, #fileImages'))) return
   exitEditMode(editing)
 })
 

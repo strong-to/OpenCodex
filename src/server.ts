@@ -19,7 +19,7 @@ const publicDir = path.resolve(process.cwd(), 'public')
 
 const app = express()
 app.use(cors())
-app.use(express.json({ limit: '2mb' }))
+app.use(express.json({ limit: '12mb' }))
 
 const downloadsDir = path.join(publicDir, 'downloads')
 
@@ -186,7 +186,16 @@ app.get('/api/skills/:fileName', async (req, res) => {
 
 // ── Chat stream (SSE) ───────────────────────────────────
 app.post('/api/chat/stream', async (req, res) => {
-  const message = String(req.body?.message ?? '').trim()
+  const rawImages = Array.isArray(req.body?.images) ? req.body.images : []
+  const images = rawImages
+    .slice(0, 4)
+    .map((img: { mime?: string; data?: string; name?: string }) => ({
+      mime: String(img?.mime || 'image/jpeg'),
+      data: String(img?.data || '').replace(/^data:[^;]+;base64,/, ''),
+      name: String(img?.name || 'image'),
+    }))
+    .filter((img: { mime: string; data: string }) => img.data && /^image\//.test(img.mime))
+  const message = String(req.body?.message ?? '').trim() || (images.length ? '请看图' : '')
   if (!message) {
     res.status(400).json({ error: 'message 不能为空' })
     return
@@ -251,9 +260,13 @@ app.post('/api/chat/stream', async (req, res) => {
 
     sseWrite(res, 'start', { message })
 
-    const result = await a.invokeStream(message, delta => {
-      sseWrite(res, 'chunk', { delta })
-    })
+    const result = await a.invokeStream(
+      message,
+      delta => {
+        sseWrite(res, 'chunk', { delta })
+      },
+      images
+    )
 
     sseWrite(res, 'done', {
       content: result.content,

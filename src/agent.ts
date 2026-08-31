@@ -39,6 +39,14 @@ export interface AgentMessage {
   content: string
 }
 
+export interface ChatImage {
+  mime: string
+  data: string
+  name?: string
+}
+
+const VISION_MODEL = process.env.DEEPSEEK_VISION_MODEL || 'deepseek-v4-flash-vision-exp'
+
 export interface AgentResult {
   content: string
   messages: AgentMessage[]
@@ -128,6 +136,7 @@ ${sandboxSection}
 文件内容
 \`\`\`
 - 如果任务超出能力范围，直接说明
+- 用户可能发送截图，请看图里的文字和界面再回答
 - 使用中文回复
 
 ${this.config.systemPrompt}`
@@ -180,14 +189,20 @@ ${this.config.systemPrompt}`
    */
   async invokeStream(
     userMessage: string,
-    onChunk?: (delta: string) => void
+    onChunk?: (delta: string) => void,
+    images: ChatImage[] = []
   ): Promise<AgentResult> {
+    const pics = images.slice(0, 4).filter(img => img?.data && img?.mime)
+    const historyText = pics.length
+      ? `${userMessage}\n[附图 ${pics.length} 张${pics.map(p => (p.name ? `：${p.name}` : '')).join('')}]`
+      : userMessage
+
     const approved = await hitlCheckpoint(userMessage, this.config.hitl)
     if (!approved) {
       return { content: '操作已被用户取消。', messages: this.conversationHistory, filesWritten: [] }
     }
 
-    this.conversationHistory.push({ role: 'user', content: userMessage })
+    this.conversationHistory.push({ role: 'user', content: historyText })
 
     console.log(`\n [Agent] 收到任务：${userMessage.slice(0, 80)}${userMessage.length > 80 ? '...' : ''}`)
     console.log('[Agent] 开始流式输出：\n')
@@ -198,10 +213,15 @@ ${this.config.systemPrompt}`
     const weatherContext = await enrichWeatherContext(userMessage)
     const travelContext = await enrichTravelContext(userMessage)
     const enriched = [weatherContext, travelContext].filter(Boolean).join('\n\n---\n\n') || null
-    const apiMessages = this.buildApiMessages(enriched)
+    const apiMessages = this.buildApiMessages(enriched, pics)
+    const model = pics.length
+      ? this.config.model.toLowerCase().includes('vision')
+        ? this.config.model
+        : VISION_MODEL
+      : this.config.model
 
     const stream = await this.client.chat.completions.create({
-      model: this.config.model,
+      model,
       max_tokens: this.config.maxTokens,
       temperature: this.config.temperature,
       stream: true,
@@ -235,16 +255,29 @@ ${this.config.systemPrompt}`
   }
 
   /** 组装发给模型的消息；天气查询时用增强上下文替换最后一条 user */
-  private buildApiMessages(weatherContext: string | null): Array<{
-    role: 'system' | 'user' | 'assistant'
-    content: string
-  }> {
+  private buildApiMessages(
+    weatherContext: string | null,
+    images: ChatImage[] = []
+  ): OpenAI.Chat.ChatCompletionMessageParam[] {
+    const lastIndex = this.conversationHistory.length - 1
     const history = this.conversationHistory.map((m, index) => {
-      const isLastUser =
-        weatherContext &&
-        m.role === 'user' &&
-        index === this.conversationHistory.length - 1
-
+      const isLastUser = m.role === 'user' && index === lastIndex
+      if (isLastUser && images.length) {
+        const text = weatherContext || m.content
+        return {
+          role: 'user' as const,
+          content: [
+            { type: 'text' as const, text },
+            ...images.map(img => ({
+              type: 'image_url' as const,
+              image_url: {
+                url: `data:${img.mime};base64,${img.data}`,
+                detail: 'high' as const,
+              },
+            })),
+          ],
+        }
+      }
       return {
         role: m.role as 'user' | 'assistant',
         content: isLastUser && weatherContext ? weatherContext : m.content,

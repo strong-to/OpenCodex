@@ -71,7 +71,8 @@
     }
   },
   "scripts": {
-    "compile": "tsc -p ./",
+    "sync-core": "mkdir -p src/core && cp ../src/core/applyPatch.ts ../src/core/grepWorkspace.ts ../src/core/usageMeter.ts ../src/core/toolDefs.ts ../src/core/runAgentLoop.ts src/core/",
+    "compile": "npm run sync-core && tsc -p ./",
     "watch": "tsc -watch -p ./",
     "vscode:prepublish": "npm run compile"
   },

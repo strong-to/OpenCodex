@@ -123,7 +123,7 @@ async function ensureAgent(): Promise<DWAgent> {
 - LangChain / Deep Agent AI 应用开发
 - 代码审查和架构设计
 - 技术文档生成
-请用中文回复，需要写文件时使用规定的 filename 格式。
+请用中文回复。改已有文件请用 apply_patch，新建文件才用 write_file。改代码前先 grep。
 `,
   })
 
@@ -265,17 +265,29 @@ app.post('/api/chat/stream', async (req, res) => {
       delta => {
         sseWrite(res, 'chunk', { delta })
       },
-      images
+      images,
+      event => {
+        if (event.type === 'tool_start') {
+          sseWrite(res, 'tool', { phase: 'start', name: event.name, args: event.args })
+        } else if (event.type === 'tool_result') {
+          sseWrite(res, 'tool', { phase: 'result', name: event.name, result: event.result })
+        } else if (event.type === 'usage') {
+          sseWrite(res, 'usage', event.usage)
+        } else if (event.type === 'status') {
+          sseWrite(res, 'status', { message: event.message })
+        }
+      }
     )
 
     sseWrite(res, 'done', {
       content: result.content,
       filesWritten: result.filesWritten,
+      usage: result.usage,
     })
     if (result.filesWritten.length) {
       sseWrite(res, 'sandbox', {
         action: 'written',
-        files: result.filesWritten.map(f => `output/${f}`),
+        files: result.filesWritten,
       })
     }
   } catch (err) {

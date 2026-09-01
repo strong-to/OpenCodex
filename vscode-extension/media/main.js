@@ -141,6 +141,8 @@ function toolTitle(name, args) {
     if (name === 'run_command' && parsed.command) return `运行 ${parsed.command}`
     if (name === 'write_file' && parsed.path) return `写入 ${parsed.path}`
     if (name === 'read_file' && parsed.path) return `读取 ${parsed.path}`
+    if (name === 'grep' && parsed.pattern) return `搜索 ${parsed.pattern}`
+    if (name === 'apply_patch' && parsed.path) return `补丁 ${parsed.path}`
     if (name === 'list_files') return `列出 ${parsed.dir || '.'}`
     if (name === 'get_diagnostics') return parsed.path ? `诊断 ${parsed.path}` : '读取诊断'
   } catch {
@@ -578,6 +580,15 @@ window.addEventListener('message', event => {
       finishStreaming()
     } else if (msg.content) {
       appendMessage('assistant', msg.content, { markdown: true })
+    }
+  } else if (msg.type === 'usage') {
+    const last = [...els.messages.querySelectorAll('.msg.assistant')].pop()
+    if (last && msg.usage?.label) {
+      last.querySelector('.msg-usage')?.remove()
+      const el = document.createElement('div')
+      el.className = 'msg-usage'
+      el.textContent = msg.usage.label
+      last.appendChild(el)
     }
   } else if (msg.type === 'tool') {
     finishStreaming()

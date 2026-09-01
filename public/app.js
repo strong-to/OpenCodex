@@ -110,6 +110,7 @@ function setBusy(v) {
   els.btnSend.disabled = v
   els.chatInput.disabled = v
   els.busyHint.hidden = !v
+  if (v) els.busyHint.textContent = '生成中…'
 }
 
 function openSheet(el) {
@@ -966,10 +967,58 @@ function appendSecurityNote(wrap, files) {
     <span class="sec-arrow">→</span>
     <span class="sec-step done">路径校验</span>
     <span class="sec-arrow">→</span>
-    <span class="sec-step done">写入 output/</span>
-    <div class="sec-files">${files.map(f => `<code>output/${escapeHtml(f)}</code>`).join(' ')}</div>
+    <span class="sec-step done">已写入</span>
+    <div class="sec-files">${files.map(f => `<code>${escapeHtml(f)}</code>`).join(' ')}</div>
   `
   insertBeforeToolbar(wrap, note)
+}
+
+function appendUsage(wrap, usage) {
+  if (!usage?.label) return
+  wrap.querySelector('.msg-usage')?.remove()
+  const el = document.createElement('div')
+  el.className = 'msg-usage'
+  el.textContent = usage.label
+  insertBeforeToolbar(wrap, el)
+}
+
+function toolTitle(name, args) {
+  try {
+    const parsed = JSON.parse(args || '{}')
+    if (name === 'run_command' && parsed.command) return `运行 ${parsed.command}`
+    if (name === 'apply_patch' && parsed.path) return `补丁 ${parsed.path}`
+    if (name === 'write_file' && parsed.path) return `写入 ${parsed.path}`
+    if (name === 'read_file' && parsed.path) return `读取 ${parsed.path}`
+    if (name === 'grep' && parsed.pattern) return `搜索 ${parsed.pattern}`
+    if (name === 'list_files') return `列出 ${parsed.dir || '.'}`
+  } catch {
+    /* ignore */
+  }
+  return name
+}
+
+function appendToolStart(wrap, name, args) {
+  let host = wrap.querySelector('.tool-log')
+  if (!host) {
+    host = document.createElement('div')
+    host.className = 'tool-log'
+    insertBeforeToolbar(wrap, host)
+  }
+  const el = document.createElement('details')
+  el.className = 'tool-row run'
+  el.dataset.tool = name
+  el.innerHTML = `<summary>${escapeHtml(toolTitle(name, args))}</summary><pre></pre>`
+  host.appendChild(el)
+  return el
+}
+
+function completeToolRow(wrap, name, result) {
+  const rows = [...wrap.querySelectorAll('.tool-row.run')]
+  const el = rows.reverse().find(r => r.dataset.tool === name) || appendToolStart(wrap, name, '{}')
+  el.classList.remove('run')
+  el.classList.add('ok')
+  const pre = el.querySelector('pre')
+  if (pre) pre.textContent = String(result || '').slice(0, 2500)
 }
 
 function bindSectionFold(btn, section, { expandTitle, collapseTitle }) {
@@ -1051,14 +1100,22 @@ async function streamChat(message, { skipUser = false, images = [] } = {}) {
           els.hitlModal.hidden = true
           pendingHitlId = null
           toast('确认超时，已自动拒绝', 'err')
+        } else if (event === 'tool') {
+          if (data.phase === 'start') appendToolStart(wrap, data.name, data.args)
+          else completeToolRow(wrap, data.name, data.result)
+        } else if (event === 'usage') {
+          appendUsage(wrap, data)
+        } else if (event === 'status' && data.message) {
+          els.busyHint.textContent = data.message
         } else if (event === 'sandbox') {
           loadFiles()
           if (data.files?.length) {
-            toast(`沙箱已写入：${data.files.join(', ')}`)
+            toast(`已写入：${data.files.join(', ')}`)
           }
         } else if (event === 'done') {
           bubble.innerHTML = renderMarkdown(data.content || full)
           delete bubble.dataset.streaming
+          if (data.usage) appendUsage(wrap, data.usage)
           if (data.filesWritten?.length) {
             const tag = document.createElement('div')
             tag.className = 'files-tag'

@@ -2,6 +2,9 @@ import * as vscode from 'vscode'
 import * as path from 'path'
 import { spawn, type ChildProcess } from 'child_process'
 import type { HitlRequestFn } from './hitlBridge'
+import { applySearchReplace } from '../core/applyPatch'
+import { grepWorkspace } from '../core/grepWorkspace'
+import { DIAGNOSTICS_TOOL, SHARED_TOOL_DEFINITIONS } from '../core/toolDefs'
 
 export interface OutcomeError {
   file: string
@@ -20,85 +23,7 @@ export interface ToolOutcome {
   title: string
 }
 
-export const TOOL_DEFINITIONS = [
-  {
-    type: 'function' as const,
-    function: {
-      name: 'list_files',
-      description: '列出工作区目录下的文件（相对路径）',
-      parameters: {
-        type: 'object',
-        properties: {
-          dir: {
-            type: 'string',
-            description: '相对工作区根目录的子目录，默认 "."',
-          },
-        },
-      },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'read_file',
-      description: '读取工作区中的文件内容',
-      parameters: {
-        type: 'object',
-        properties: {
-          path: { type: 'string', description: '相对工作区根目录的文件路径' },
-        },
-        required: ['path'],
-      },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'write_file',
-      description: '写入或覆盖工作区文件（需要 HITL 人工确认）',
-      parameters: {
-        type: 'object',
-        properties: {
-          path: { type: 'string', description: '相对工作区根目录的文件路径' },
-          content: { type: 'string', description: '要写入的完整文件内容' },
-        },
-        required: ['path', 'content'],
-      },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'run_command',
-      description:
-        '在工作区根目录执行 shell 命令（需要 HITL 确认）。开发服务器会自动放到后台，并尽量从输出里提取可打开的地址。',
-      parameters: {
-        type: 'object',
-        properties: {
-          command: { type: 'string', description: '要执行的 shell 命令' },
-        },
-        required: ['command'],
-      },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'get_diagnostics',
-      description:
-        '读取工作区当前的编译/语法诊断（错误和警告），含文件路径和行号。改代码或启动失败后应调用，以便准确告诉用户错在哪。',
-      parameters: {
-        type: 'object',
-        properties: {
-          path: {
-            type: 'string',
-            description: '可选，只看某个相对路径文件；不填则看整个工作区',
-          },
-        },
-      },
-    },
-  },
-]
+export const TOOL_DEFINITIONS = [...SHARED_TOOL_DEFINITIONS, DIAGNOSTICS_TOOL]
 
 const LONG_RUNNING_RE =
   /(^|\s)((npm|pnpm|yarn|bun)(\s+run)?\s+(dev|start|web|serve)|node\s+[^\n]*server|nodemon\b|vite\b|next\s+dev|tsx\s+watch|webpack-dev-server)\b/i
@@ -252,6 +177,12 @@ async function readFile(relPath: string): Promise<string> {
   return text
 }
 
+async function readFileRaw(relPath: string): Promise<string> {
+  const abs = resolveInWorkspace(relPath)
+  const bytes = await vscode.workspace.fs.readFile(vscode.Uri.file(abs))
+  return Buffer.from(bytes).toString('utf-8')
+}
+
 function collectDiagnostics(filterAbs?: string): OutcomeError[] {
   const all = vscode.languages.getDiagnostics()
   const errors: OutcomeError[] = []
@@ -332,6 +263,46 @@ async function writeFile(
     : '\n该文件当前无诊断错误。'
 
   return `已写入文件：${relPath}${diagNote}${formatDigest(outcome)}`
+}
+
+async function applyPatch(
+  relPath: string,
+  oldString: string,
+  newString: string,
+  replaceAll: boolean,
+  requestHitl: HitlRequestFn
+): Promise<string> {
+  const abs = resolveInWorkspace(relPath)
+  const original = await readFileRaw(relPath)
+  const next = applySearchReplace(original, oldString, newString, replaceAll)
+  if (next === original) return `文件未变化：${relPath}`
+
+  const approved = await requestHitl({
+    kind: 'write_file',
+    title: '应用补丁？',
+    detail: relPath,
+    description: `将修改工作区文件：${relPath}`,
+    preview: `--- old\n${oldString.slice(0, 900)}\n+++ new\n${newString.slice(0, 900)}`,
+  })
+  if (!approved) return '用户跳过了此次补丁。'
+
+  const uri = vscode.Uri.file(abs)
+  await vscode.workspace.fs.writeFile(uri, Buffer.from(next, 'utf-8'))
+  const doc = await vscode.workspace.openTextDocument(uri)
+  await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: true })
+  await new Promise(r => setTimeout(r, 450))
+  const errors = collectDiagnostics(abs)
+  const outcome = setOutcome({
+    urls: [],
+    errors,
+    filesWritten: [relPath],
+    exitCode: 0,
+    title: `已补丁 ${relPath}`,
+  })
+  const diagNote = errors.length
+    ? `\n该文件当前诊断：\n${errors.map(e => `- ${e.file}:${e.line} ${e.message}`).join('\n')}`
+    : '\n该文件当前无诊断错误。'
+  return `已 apply_patch：${relPath}${diagNote}${formatDigest(outcome)}`
 }
 
 function looksLongRunning(command: string): boolean {
@@ -507,6 +478,23 @@ export async function executeTool(
         return { text: await listFiles(String(args.dir ?? '.')) }
       case 'read_file':
         return { text: await readFile(String(args.path ?? '')) }
+      case 'grep':
+        return {
+          text: grepWorkspace(getWorkspaceRoot(), {
+            pattern: String(args.pattern ?? ''),
+            glob: args.glob ? String(args.glob) : undefined,
+          }),
+        }
+      case 'apply_patch': {
+        const text = await applyPatch(
+          String(args.path ?? ''),
+          String(args.old_string ?? ''),
+          String(args.new_string ?? ''),
+          Boolean(args.replace_all),
+          requestHitl
+        )
+        return { text, outcome: takeOutcome() }
+      }
       case 'write_file': {
         const text = await writeFile(String(args.path ?? ''), String(args.content ?? ''), requestHitl)
         return { text, outcome: takeOutcome() }

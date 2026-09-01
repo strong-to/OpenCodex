@@ -101,6 +101,12 @@ body {
   line-height: 1.55;
 }
 
+.msg-usage {
+  margin-top: 0.35rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
 .msg.user .body {
   background: color-mix(in srgb, var(--btn) 16%, transparent);
   border-radius: 10px;

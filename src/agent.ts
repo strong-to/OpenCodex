@@ -12,6 +12,14 @@ import { createSandbox, type SandboxConfig, type SandboxContext } from './sandbo
 import { hitlCheckpoint, hitlFileWriteConfirm, type HitlConfig } from './hitl.js'
 import { enrichWeatherContext } from './tools/weather.js'
 import { enrichTravelContext } from './tools/travel.js'
+import { SHARED_TOOL_DEFINITIONS } from './core/toolDefs.js'
+import { executeNodeTool } from './core/nodeTools.js'
+import {
+  historyToPlain,
+  runAgentLoop,
+  type AgentLoopEvent,
+} from './core/runAgentLoop.js'
+import type { UsageSummary } from './core/usageMeter.js'
 
 export interface AgentConfig {
   /** 智能体名称 */
@@ -51,7 +59,10 @@ export interface AgentResult {
   content: string
   messages: AgentMessage[]
   filesWritten: string[]
+  usage?: UsageSummary
 }
+
+export type { AgentLoopEvent, UsageSummary }
 
 export class DWAgent {
   private client: OpenAI
@@ -59,6 +70,7 @@ export class DWAgent {
   private skills: Skill[] = []
   private sandbox: SandboxContext | null = null
   private conversationHistory: AgentMessage[] = []
+  private apiHistory: OpenAI.Chat.ChatCompletionMessageParam[] = []
 
   constructor(config: AgentConfig) {
     this.config = {
@@ -73,7 +85,7 @@ export class DWAgent {
       sandbox: config.sandbox ?? { workspacePath: process.cwd(), outputDir: 'output', verbose: true },
       hitl: config.hitl ?? { enabled: true, autoApprove: false },
       systemPrompt: config.systemPrompt ?? '',
-      maxTokens: config.maxTokens ?? 4096,
+      maxTokens: config.maxTokens ?? 8192,
     }
 
     if (!this.config.apiKey) {
@@ -115,27 +127,24 @@ export class DWAgent {
    */
   private buildSystemPrompt(): string {
     const skillsSection = buildSkillsPrompt(this.skills)
+    const root = this.sandbox?.workspacePath || process.cwd()
     const sandboxSection = this.sandbox
-      ? `\n## 工作区信息\n当前工作区路径：${this.sandbox.outputPath}\n所有文件操作都写入此目录。`
+      ? `\n## 工作区\n根目录：${root}\n生成类文档可写入 output/。改已有代码必须用工具，不要整文件覆盖。`
       : ''
 
     return `你是 ${this.config.name}，一个基于 DeepSeek 的通用型 AI 智能体。
 
-## 核心能力
-- 理解用户的自然语言目标，自动规划执行步骤
-- 调用相应的 Skill 技能处理专项任务
-- 将结果写入本地文件系统
-- 对高风险操作会提示用户确认
+## 工具（必须使用，不要用 markdown 围栏假装写文件）
+- list_files / read_file / grep / apply_patch / write_file / run_command
+- 改代码前先 grep 或 read_file；修改已有文件必须 apply_patch（提供唯一的 old_string）
+- 只有新建文件才用 write_file
+- write_file、apply_patch、run_command 会触发 HITL，用户必须确认
 ${skillsSection}
 ${sandboxSection}
 
 ## 行为准则
-- 每次回复都要说明你正在做什么（Planning → 执行 → 输出）
-- 需要写文件时，使用以下格式：
-\`\`\`filename:文件名.md
-文件内容
-\`\`\`
-- 如果任务超出能力范围，直接说明
+- 先给结论，再给可执行信息
+- 写了文件：列出路径和改了什么
 - 用户可能发送截图，请看图里的文字和界面再回答
 - 使用中文回复
 
@@ -152,6 +161,7 @@ ${this.config.systemPrompt}`
     }
 
     this.conversationHistory.push({ role: 'user', content: userMessage })
+    this.apiHistory.push({ role: 'user', content: userMessage })
 
     console.log(`\n [Agent] 收到任务：${userMessage.slice(0, 80)}${userMessage.length > 80 ? '...' : ''}`)
     console.log('[Agent] 正在思考...\n')
@@ -171,6 +181,7 @@ ${this.config.systemPrompt}`
     const assistantContent = response.choices[0]?.message?.content ?? ''
 
     this.conversationHistory.push({ role: 'assistant', content: assistantContent })
+    this.apiHistory.push({ role: 'assistant', content: assistantContent })
 
     const filesWritten = await this.processFileOperations(assistantContent)
 
@@ -185,73 +196,81 @@ ${this.config.systemPrompt}`
 
   /**
    * 流式调用（边生成边输出）
-   * @param onChunk 可选回调，用于 Web SSE 等场景；未提供时仍写 stdout
+   * 与 VS Code 插件共用同一套工具循环：grep / apply_patch / HITL / 用量统计
    */
   async invokeStream(
     userMessage: string,
     onChunk?: (delta: string) => void,
-    images: ChatImage[] = []
+    images: ChatImage[] = [],
+    onEvent?: (event: AgentLoopEvent) => void
   ): Promise<AgentResult> {
     const pics = images.slice(0, 4).filter(img => img?.data && img?.mime)
-    const historyText = pics.length
-      ? `${userMessage}\n[附图 ${pics.length} 张${pics.map(p => (p.name ? `：${p.name}` : '')).join('')}]`
-      : userMessage
 
     const approved = await hitlCheckpoint(userMessage, this.config.hitl)
     if (!approved) {
-      return { content: '操作已被用户取消。', messages: this.conversationHistory, filesWritten: [] }
+      return { content: '操作已被用户取消。', messages: this.getHistory(), filesWritten: [] }
     }
 
-    this.conversationHistory.push({ role: 'user', content: historyText })
+    const weatherContext = await enrichWeatherContext(userMessage)
+    const travelContext = await enrichTravelContext(userMessage)
+    const enriched = [weatherContext, travelContext].filter(Boolean).join('\n\n---\n\n') || null
+    const prompt = enriched || userMessage
+
+    const filesWritten: string[] = []
+    const root = this.sandbox?.workspacePath || process.cwd()
+    const toolCtx = {
+      workspaceRoot: root,
+      hitl: this.config.hitl,
+      filesWritten,
+    }
 
     console.log(`\n [Agent] 收到任务：${userMessage.slice(0, 80)}${userMessage.length > 80 ? '...' : ''}`)
     console.log('[Agent] 开始流式输出：\n')
     console.log('─'.repeat(50))
 
-    let fullContent = ''
-
-    const weatherContext = await enrichWeatherContext(userMessage)
-    const travelContext = await enrichTravelContext(userMessage)
-    const enriched = [weatherContext, travelContext].filter(Boolean).join('\n\n---\n\n') || null
-    const apiMessages = this.buildApiMessages(enriched, pics)
-    const model = pics.length
-      ? this.config.model.toLowerCase().includes('vision')
-        ? this.config.model
-        : VISION_MODEL
-      : this.config.model
-
-    const stream = await this.client.chat.completions.create({
-      model,
-      max_tokens: this.config.maxTokens,
+    const result = await runAgentLoop({
+      client: this.client,
+      model: this.config.model,
+      visionModel: VISION_MODEL,
       temperature: this.config.temperature,
-      stream: true,
-      messages: apiMessages,
+      maxTokens: this.config.maxTokens,
+      tools: SHARED_TOOL_DEFINITIONS,
+      systemPrompt: this.buildSystemPrompt(),
+      history: this.apiHistory,
+      userMessage: prompt,
+      images: pics,
+      executeTool: (name, args) => executeNodeTool(toolCtx, name, args),
+      onEvent: event => {
+        if (event.type === 'assistant_delta') {
+          if (onChunk) onChunk(event.delta)
+          else process.stdout.write(event.delta)
+        }
+        onEvent?.(event)
+      },
     })
 
-    for await (const chunk of stream) {
-      const delta = chunk.choices[0]?.delta?.content ?? ''
-      if (delta) {
-        if (onChunk) {
-          onChunk(delta)
-        } else {
-          process.stdout.write(delta)
-        }
-        fullContent += delta
-      }
+    this.conversationHistory = historyToPlain(this.apiHistory)
+
+    const extraFiles = await this.processFileOperations(result.content)
+    for (const f of extraFiles) {
+      if (!filesWritten.includes(f)) filesWritten.push(f)
     }
 
     console.log('\n' + '─'.repeat(50))
-
-    this.conversationHistory.push({ role: 'assistant', content: fullContent })
-
-    const filesWritten = await this.processFileOperations(fullContent)
-
     console.log('\n✅ [Agent] 流式执行完成')
     if (filesWritten.length > 0) {
       console.log(` [Agent] 写入文件：${filesWritten.join(', ')}`)
     }
+    if (result.usage) {
+      console.log(` [Agent] ${result.usage.label}`)
+    }
 
-    return { content: fullContent, messages: this.conversationHistory, filesWritten }
+    return {
+      content: result.content,
+      messages: this.getHistory(),
+      filesWritten,
+      usage: result.usage,
+    }
   }
 
   /** 组装发给模型的消息；天气查询时用增强上下文替换最后一条 user */
@@ -362,12 +381,17 @@ ${this.config.systemPrompt}`
 
   clearHistory(): void {
     this.conversationHistory = []
+    this.apiHistory = []
     console.log('[Agent] 对话历史已清空')
   }
 
   /** 恢复对话历史（用于前端会话切换） */
   setHistory(messages: AgentMessage[]): void {
     this.conversationHistory = messages.map(m => ({
+      role: m.role,
+      content: m.content,
+    }))
+    this.apiHistory = this.conversationHistory.map(m => ({
       role: m.role,
       content: m.content,
     }))

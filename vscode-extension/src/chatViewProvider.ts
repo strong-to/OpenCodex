@@ -489,6 +489,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               detail: event.result,
               outcome: event.outcome,
             })
+          } else if (event.type === 'usage') {
+            this.post({ type: 'usage', usage: event.usage })
           } else if (event.type === 'status') {
             this.post({ type: 'agent_status', message: event.message })
           } else if (event.type === 'error') {

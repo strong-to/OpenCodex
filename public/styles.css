@@ -827,6 +827,45 @@ button {
   cursor: pointer;
 }
 
+.msg-usage {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  padding: 0.1rem 0.25rem 0.45rem;
+}
+
+.tool-log {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.35rem 0 0.55rem;
+}
+
+.tool-row {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  font-size: 0.78rem;
+}
+
+.tool-row summary {
+  cursor: pointer;
+  padding: 0.35rem 0.55rem;
+  color: var(--text-secondary);
+}
+
+.tool-row.run summary {
+  color: var(--accent);
+}
+
+.tool-row pre {
+  margin: 0;
+  padding: 0.4rem 0.55rem 0.55rem;
+  max-height: 10rem;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  white-space: pre-wrap;
+}
+
 .security-note {
   margin-top: 0.65rem;
   padding: 0.65rem 0.75rem;

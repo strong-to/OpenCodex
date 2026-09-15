@@ -2,7 +2,7 @@
   "name": "opencodex",
   "displayName": "Nock",
   "description": "读仓库、改代码、跑命令。Skill 自动调度，高风险操作需你确认。",
-  "version": "0.1.9",
+  "version": "0.2.4",
   "publisher": "opencodex",
   "icon": "media/icon.png",
   "engines": {
@@ -42,36 +42,183 @@
       {
         "command": "opencodex.clearChat",
         "title": "Nock: Clear Chat"
+      },
+      {
+        "command": "opencodex.pickProvider",
+        "title": "Nock: 选择模型服务"
+      },
+      {
+        "command": "opencodex.useProvider",
+        "title": "Nock: 使用指定模型服务"
       }
     ],
-    "configuration": {
-      "title": "Nock",
-      "properties": {
-        "codepilot.apiKey": {
-          "type": "string",
-          "default": "",
-          "description": "API Key。DeepSeek 在 https://platform.deepseek.com/api_keys 申请；也可用 OpenAI 等兼容 Key。不支持 Cursor 账号密钥。"
-        },
-        "codepilot.model": {
-          "type": "string",
-          "default": "deepseek-chat",
-          "description": "模型 ID。DeepSeek 用 deepseek-chat，OpenAI 用 gpt-4o 等。"
-        },
-        "codepilot.baseUrl": {
-          "type": "string",
-          "default": "https://api.deepseek.com/v1",
-          "description": "OpenAI 兼容接口地址。DeepSeek：https://api.deepseek.com/v1 ；OpenAI：https://api.openai.com/v1"
-        },
-        "codepilot.skillsDir": {
-          "type": "string",
-          "default": ".dw/skills",
-          "description": "相对工作区根目录的 Skill 目录"
+    "configuration": [
+      {
+        "title": "Nock",
+        "order": 0,
+        "properties": {
+          "nock.provider": {
+            "type": "string",
+            "order": 0,
+            "default": "deepseek",
+            "enum": [
+              "deepseek",
+              "openai",
+              "openrouter",
+              "anthropic",
+              "gemini",
+              "siliconflow",
+              "groq",
+              "kimi",
+              "qwen",
+              "ollama"
+            ],
+            "enumItemLabels": [
+              "DeepSeek",
+              "OpenAI",
+              "OpenRouter",
+              "Anthropic",
+              "Gemini",
+              "硅基流动",
+              "Groq",
+              "Kimi",
+              "通义千问",
+              "Ollama"
+            ],
+            "markdownDescription": "当前使用的服务。默认 DeepSeek。改这一项后，输入框左下角会变成 **Agent · 该服务**。"
+          },
+          "nock.skillsDir": {
+            "type": "string",
+            "order": 10,
+            "default": ".dw/skills",
+            "description": "相对工作区根目录的 Skill 目录"
+          }
+        }
+      },
+      {
+        "title": "DeepSeek",
+        "order": 1,
+        "properties": {
+          "nock.deepseek.apiKey": {
+            "type": "string",
+            "order": 1,
+            "default": "",
+            "markdownDescription": "只需填 API Key。地址和模型已内置，不用改。\n\n- 地址：`https://api.deepseek.com/v1`\n- 模型：`deepseek-chat`\n\n[申请 Key](https://platform.deepseek.com/api_keys) · [使用](command:opencodex.useProvider?%5B%22deepseek%22%5D)"
+          }
+        }
+      },
+      {
+        "title": "OpenAI",
+        "order": 2,
+        "properties": {
+          "nock.openai.apiKey": {
+            "type": "string",
+            "order": 1,
+            "default": "",
+            "markdownDescription": "只需填 API Key。地址和模型已内置，不用改。\n\n- 地址：`https://api.openai.com/v1`\n- 模型：`gpt-4o`\n\n[申请 Key](https://platform.openai.com/api-keys) · [使用](command:opencodex.useProvider?%5B%22openai%22%5D)"
+          }
+        }
+      },
+      {
+        "title": "OpenRouter",
+        "order": 3,
+        "properties": {
+          "nock.openrouter.apiKey": {
+            "type": "string",
+            "order": 1,
+            "default": "",
+            "markdownDescription": "只需填 API Key。地址和模型已内置，不用改。\n\n- 地址：`https://openrouter.ai/api/v1`\n- 模型：`anthropic/claude-sonnet-4`\n\n[申请 Key](https://openrouter.ai/keys) · [使用](command:opencodex.useProvider?%5B%22openrouter%22%5D)"
+          }
+        }
+      },
+      {
+        "title": "Anthropic",
+        "order": 4,
+        "properties": {
+          "nock.anthropic.apiKey": {
+            "type": "string",
+            "order": 1,
+            "default": "",
+            "markdownDescription": "只需填 API Key。地址和模型已内置，不用改。\n\n- 地址：`https://api.anthropic.com`\n- 模型：`claude-sonnet-4-0`\n\n[申请 Key](https://console.anthropic.com/settings/keys) · [使用](command:opencodex.useProvider?%5B%22anthropic%22%5D)"
+          }
+        }
+      },
+      {
+        "title": "Gemini",
+        "order": 5,
+        "properties": {
+          "nock.gemini.apiKey": {
+            "type": "string",
+            "order": 1,
+            "default": "",
+            "markdownDescription": "只需填 API Key。地址和模型已内置，不用改。\n\n- 地址：`https://generativelanguage.googleapis.com/v1beta/openai/`\n- 模型：`gemini-2.0-flash`\n\n[申请 Key](https://aistudio.google.com/apikey) · [使用](command:opencodex.useProvider?%5B%22gemini%22%5D)"
+          }
+        }
+      },
+      {
+        "title": "硅基流动",
+        "order": 6,
+        "properties": {
+          "nock.siliconflow.apiKey": {
+            "type": "string",
+            "order": 1,
+            "default": "",
+            "markdownDescription": "只需填 API Key。地址和模型已内置，不用改。\n\n- 地址：`https://api.siliconflow.cn/v1`\n- 模型：`Qwen/Qwen2.5-Coder-32B-Instruct`\n\n[申请 Key](https://cloud.siliconflow.cn/account/ak) · [使用](command:opencodex.useProvider?%5B%22siliconflow%22%5D)"
+          }
+        }
+      },
+      {
+        "title": "Groq",
+        "order": 7,
+        "properties": {
+          "nock.groq.apiKey": {
+            "type": "string",
+            "order": 1,
+            "default": "",
+            "markdownDescription": "只需填 API Key。地址和模型已内置，不用改。\n\n- 地址：`https://api.groq.com/openai/v1`\n- 模型：`llama-3.3-70b-versatile`\n\n[申请 Key](https://console.groq.com/keys) · [使用](command:opencodex.useProvider?%5B%22groq%22%5D)"
+          }
+        }
+      },
+      {
+        "title": "Kimi",
+        "order": 8,
+        "properties": {
+          "nock.kimi.apiKey": {
+            "type": "string",
+            "order": 1,
+            "default": "",
+            "markdownDescription": "只需填 API Key。地址和模型已内置，不用改。\n\n- 地址：`https://api.moonshot.cn/v1`\n- 模型：`kimi-k2-turbo-preview`\n\n[申请 Key](https://platform.moonshot.cn/console/api-keys) · [使用](command:opencodex.useProvider?%5B%22kimi%22%5D)"
+          }
+        }
+      },
+      {
+        "title": "通义千问",
+        "order": 9,
+        "properties": {
+          "nock.qwen.apiKey": {
+            "type": "string",
+            "order": 1,
+            "default": "",
+            "markdownDescription": "只需填 API Key。地址和模型已内置，不用改。\n\n- 地址：`https://dashscope.aliyuncs.com/compatible-mode/v1`\n- 模型：`qwen-coder-plus`\n\n[申请 Key](https://bailian.console.aliyun.com/) · [使用](command:opencodex.useProvider?%5B%22qwen%22%5D)"
+          }
+        }
+      },
+      {
+        "title": "Ollama",
+        "order": 10,
+        "properties": {
+          "nock.ollama.apiKey": {
+            "type": "string",
+            "order": 1,
+            "default": "",
+            "markdownDescription": "Ollama 是本机服务，**不用填 Key**。点「使用」时会检测是否已启动、是否已安装模型；没装好会拦住，不会空切。\n\n- 地址：`http://127.0.0.1:11434`\n- 默认模型：`qwen2.5-coder`（需先执行 `ollama pull qwen2.5-coder`）\n\n[下载 Ollama](https://ollama.com/download) · [使用](command:opencodex.useProvider?%5B%22ollama%22%5D)"
+          }
         }
       }
-    }
+    ]
   },
   "scripts": {
-    "sync-core": "mkdir -p src/core && cp ../src/core/applyPatch.ts ../src/core/grepWorkspace.ts ../src/core/usageMeter.ts ../src/core/toolDefs.ts ../src/core/runAgentLoop.ts src/core/",
+    "sync-core": "mkdir -p src/core && cp ../src/core/applyPatch.ts ../src/core/grepWorkspace.ts ../src/core/usageMeter.ts ../src/core/toolDefs.ts ../src/core/runAgentLoop.ts ../src/core/providers.ts ../src/core/anthropicCompat.ts ../src/core/createChatClient.ts src/core/",
     "compile": "npm run sync-core && tsc -p ./",
     "watch": "tsc -watch -p ./",
     "vscode:prepublish": "npm run compile"

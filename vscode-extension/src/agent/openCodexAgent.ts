@@ -7,6 +7,7 @@ import { executeTool, type ToolOutcome } from './tools'
 import { DIAGNOSTICS_TOOL, SHARED_TOOL_DEFINITIONS } from '../core/toolDefs'
 import { runAgentLoop, type AgentLoopEvent, type ChatImage } from '../core/runAgentLoop'
 import type { UsageSummary } from '../core/usageMeter'
+import { createChatClient, type NockChatClient } from '../core/createChatClient'
 
 export type { ChatImage }
 
@@ -24,8 +25,9 @@ export type AgentEvent =
 type ChatMessage = OpenAI.Chat.ChatCompletionMessageParam
 
 export class OpenCodexAgent {
-  private client: OpenAI
+  private client: NockChatClient
   private model: string
+  private visionModel: string
   private skills: Skill[] = []
   private history: ChatMessage[] = []
   readonly hitl: HitlBridge
@@ -40,11 +42,14 @@ export class OpenCodexAgent {
     },
     hitl: HitlBridge
   ) {
-    this.client = new OpenAI({
+    this.client = createChatClient({
       apiKey: options.apiKey,
-      baseURL: options.baseUrl,
+      baseUrl: options.baseUrl,
     })
     this.model = options.model
+    this.visionModel = /deepseek/i.test(options.baseUrl + options.model)
+      ? VISION_MODEL
+      : options.model
     this.hitl = hitl
 
     const skillsPath = path.isAbsolute(options.skillsDir)
@@ -65,7 +70,7 @@ export class OpenCodexAgent {
   private systemPrompt(): string {
     const skills = buildSkillsPrompt(this.skills)
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || ''
-    return `你是 Nock，一个运行在 VS Code 里的编程智能体（DeepSeek）。你的回复风格要接近 Cursor：先给结论，再给可执行信息，不要把原始日志甩给用户。
+    return `你是 Nock，一个运行在 VS Code 里的编程智能体。你的回复风格要接近 Cursor：先给结论，再给可执行信息，不要把原始日志甩给用户。
 
 ## 工具
 - list_files / read_file / grep / apply_patch / write_file / run_command / get_diagnostics
@@ -111,7 +116,7 @@ ${skills}`
     await runAgentLoop({
       client: this.client,
       model: this.model,
-      visionModel: VISION_MODEL,
+      visionModel: this.visionModel,
       temperature: 0.3,
       tools,
       systemPrompt: this.systemPrompt(),

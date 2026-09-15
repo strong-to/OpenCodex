@@ -33,7 +33,15 @@ export interface AgentLoopResult {
 }
 
 export async function runAgentLoop(options: {
-  client: OpenAI
+  client: {
+    chat: {
+      completions: {
+        create: (
+          body: OpenAI.Chat.ChatCompletionCreateParams
+        ) => Promise<AsyncIterable<OpenAI.Chat.ChatCompletionChunk>>
+      }
+    }
+  }
   model: string
   visionModel: string
   temperature: number

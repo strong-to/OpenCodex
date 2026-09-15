@@ -10,6 +10,7 @@ const els = {
   fileImages: document.getElementById('fileImages'),
   attachList: document.getElementById('attachList'),
   meta: document.getElementById('meta'),
+  modePill: document.getElementById('modePill'),
   hitlHost: document.getElementById('hitlHost'),
 }
 
@@ -628,8 +629,14 @@ window.addEventListener('message', event => {
     })
     addFiles(files)
   } else if (msg.type === 'status') {
+    if (els.modePill) {
+      els.modePill.textContent = msg.provider ? `Agent · ${msg.provider}` : 'Agent'
+      els.modePill.title = msg.model
+        ? `当前 ${msg.provider || ''} · ${msg.model}。点击切换服务。`
+        : '点击切换模型服务'
+    }
     if (msg.needKey) {
-      els.meta.textContent = '在设置中填入 API Key 后即可开始'
+      els.meta.textContent = '点左下角选择模型服务并粘贴该服务的 API Key'
       return
     }
     const bits = [msg.provider, msg.model].filter(Boolean)
@@ -641,6 +648,10 @@ window.addEventListener('message', event => {
     }
     els.meta.textContent = bits.join(' · ') || '已就绪'
   }
+})
+
+els.modePill?.addEventListener('click', () => {
+  vscode.postMessage({ type: 'pick_provider' })
 })
 
 vscode.postMessage({ type: 'ready' })

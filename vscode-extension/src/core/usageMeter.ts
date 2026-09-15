@@ -54,14 +54,18 @@ export function formatYuan(yuan: number): string {
 }
 
 export function summarizeUsage(model: string, usage: TokenUsage): UsageSummary {
-  const yuan = estimateYuan(model, usage)
   const tokens = usage.promptTokens + usage.completionTokens
   const tokenLabel = tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens)
+  const deepseek = /deepseek|flash-vision/i.test(model)
+  const yuan = deepseek ? estimateYuan(model, usage) : 0
+  const label = deepseek
+    ? `约 ${formatYuan(yuan)} · ${tokenLabel} tokens`
+    : `${tokenLabel} tokens · 以服务商账单为准`
   return {
     ...usage,
     model,
     yuan,
-    label: `约 ${formatYuan(yuan)} · ${tokenLabel} tokens`,
+    label,
   }
 }
 

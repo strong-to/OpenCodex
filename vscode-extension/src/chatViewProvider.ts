@@ -3,6 +3,45 @@ import * as path from 'path'
 import * as vscode from 'vscode'
 import { OpenCodexAgent } from './agent/openCodexAgent'
 import { HitlBridge, type HitlRequest } from './agent/hitlBridge'
+import {
+  MODEL_PROVIDERS,
+  providerNeedsKey,
+  type ModelProvider,
+} from './core/providers'
+import { ProviderProfiles } from './providerProfiles'
+import { probeOllama } from './ollamaReady'
+
+const ENV_KEYS: Record<string, string[]> = {
+  deepseek: ['DEEPSEEK_API_KEY'],
+  openai: ['OPENAI_API_KEY'],
+  anthropic: ['ANTHROPIC_API_KEY'],
+  gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+  openrouter: ['OPENROUTER_API_KEY'],
+  groq: ['GROQ_API_KEY'],
+  kimi: ['MOONSHOT_API_KEY', 'KIMI_API_KEY'],
+  qwen: ['DASHSCOPE_API_KEY'],
+  siliconflow: ['SILICONFLOW_API_KEY'],
+}
+
+async function updateConfig(section: string, key: string, value: string): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration(section)
+  const inspected = cfg.inspect<string>(key)
+  const target =
+    inspected?.workspaceFolderValue !== undefined
+      ? vscode.ConfigurationTarget.WorkspaceFolder
+      : inspected?.workspaceValue !== undefined
+        ? vscode.ConfigurationTarget.Workspace
+        : vscode.ConfigurationTarget.Global
+  await cfg.update(key, value, target)
+}
+
+function settingValue(...values: Array<string | undefined>): string {
+  for (const v of values) {
+    const t = (v || '').trim()
+    if (t) return t
+  }
+  return ''
+}
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i
 
@@ -16,8 +55,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private busy = false
   private chatLastActiveMs = 0
   private interceptingDrop = false
+  private applyingProvider = false
+  private readonly profiles: ProviderProfiles
 
   constructor(private readonly context: vscode.ExtensionContext) {
+    this.profiles = new ProviderProfiles(context)
+    void this.profiles.whenReady().then(async () => {
+      await this.mirrorActiveToSettings()
+      this.postStatus()
+    })
     context.subscriptions.push(
       vscode.window.tabGroups.onDidChangeTabs(e => {
         void this.interceptDroppedImages(e)
@@ -26,9 +72,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         void this.interceptCreatedImages(e)
       }),
       vscode.workspace.onDidChangeConfiguration(e => {
-        if (e.affectsConfiguration('codepilot') || e.affectsConfiguration('opencodex')) {
+        if (
+          e.affectsConfiguration('nock') ||
+          e.affectsConfiguration('codepilot') ||
+          e.affectsConfiguration('opencodex')
+        ) {
           this.agent = undefined
-          this.postStatus()
+          void this.onSettingsChanged(e)
         }
       }),
       vscode.workspace.onDidChangeWorkspaceFolders(() => {
@@ -136,6 +186,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (/^https?:\/\//i.test(url)) {
           await vscode.env.openExternal(vscode.Uri.parse(url))
         }
+      } else if (msg?.type === 'pick_provider') {
+        await this.pickProvider()
       } else if (msg?.type === 'read_images') {
         await this.readDroppedImages(Array.isArray(msg.uris) ? msg.uris : [])
       }
@@ -147,19 +199,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     void this.panel?.webview.postMessage(payload)
   }
 
-  private readWorkspaceEnvKey(): string {
+  private readWorkspaceEnvKey(providerId: string): string {
     const folder = vscode.workspace.workspaceFolders?.[0]
     if (!folder) return ''
+    const names = [...(ENV_KEYS[providerId] || [])]
     try {
       const envPath = path.join(folder.uri.fsPath, '.env')
       if (!fs.existsSync(envPath)) return ''
       const text = fs.readFileSync(envPath, 'utf-8')
+      const found = new Map<string, string>()
       for (const raw of text.split('\n')) {
         const line = raw.trim()
         if (!line || line.startsWith('#')) continue
-        const m = line.match(/^(?:DEEPSEEK_API_KEY|OPENAI_API_KEY|CODEPILOT_API_KEY)\s*=\s*(.*)$/)
+        const m = line.match(/^([A-Z0-9_]+)\s*=\s*(.*)$/)
         if (!m) continue
-        let v = m[1].trim()
+        let v = m[2].trim()
         if (
           (v.startsWith('"') && v.endsWith('"')) ||
           (v.startsWith("'") && v.endsWith("'"))
@@ -169,7 +223,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           const hash = v.search(/\s+#/)
           if (hash >= 0) v = v.slice(0, hash).trim()
         }
-        return v
+        found.set(m[1], v)
+      }
+      for (const name of names) {
+        const v = found.get(name)
+        if (v) return v
       }
     } catch {
       /* ignore */
@@ -177,24 +235,178 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return ''
   }
 
+  private envKey(providerId: string): string {
+    for (const name of ENV_KEYS[providerId] || []) {
+      const v = process.env[name]?.trim()
+      if (v) return v
+    }
+    return ''
+  }
+
   private getConfig() {
+    const nock = vscode.workspace.getConfiguration('nock')
     const cfg = vscode.workspace.getConfiguration('codepilot')
     const legacy = vscode.workspace.getConfiguration('opencodex')
-    const pick = (key: string, fallback = '') =>
-      cfg.get<string>(key)?.trim() || legacy.get<string>(key)?.trim() || fallback
+    const active = this.profiles.getActiveProvider() || MODEL_PROVIDERS[0]
     const apiKey =
-      pick('apiKey') ||
-      process.env.DEEPSEEK_API_KEY ||
-      process.env.OPENAI_API_KEY ||
-      process.env.CODEPILOT_API_KEY ||
-      this.readWorkspaceEnvKey() ||
+      this.profiles.getStoredKey(active.id) ||
+      this.profiles.getKey(active.id) ||
+      this.envKey(active.id) ||
+      this.readWorkspaceEnvKey(active.id) ||
       ''
     return {
       apiKey,
-      model: pick('model', 'deepseek-chat'),
-      baseUrl: pick('baseUrl', 'https://api.deepseek.com/v1'),
-      skillsDir: pick('skillsDir', '.dw/skills'),
+      model: this.profiles.getModel(active.id),
+      baseUrl: this.profiles.getBaseUrl(active.id),
+      skillsDir:
+        nock.get<string>('skillsDir')?.trim() ||
+        cfg.get<string>('skillsDir')?.trim() ||
+        legacy.get<string>('skillsDir')?.trim() ||
+        '.dw/skills',
+      provider: active,
     }
+  }
+
+  private async onSettingsChanged(e: vscode.ConfigurationChangeEvent): Promise<void> {
+    await this.profiles.whenReady()
+    if (this.applyingProvider) {
+      this.postStatus()
+      return
+    }
+    const nock = vscode.workspace.getConfiguration('nock')
+    const codepilot = vscode.workspace.getConfiguration('codepilot')
+    if (e.affectsConfiguration('nock.provider') || e.affectsConfiguration('codepilot.activeProvider')) {
+      const selected =
+        nock.get<string>('provider')?.trim() || codepilot.get<string>('activeProvider')?.trim() || ''
+      if (selected && selected !== this.profiles.getActiveId()) {
+        await this.useProvider(selected)
+        return
+      }
+    }
+    for (const p of MODEL_PROVIDERS) {
+      if (
+        e.affectsConfiguration(`nock.${p.id}.apiKey`) ||
+        e.affectsConfiguration(`codepilot.${p.id}.apiKey`)
+      ) {
+        const nockInspect = nock.inspect<string>(`${p.id}.apiKey`)
+        const cpInspect = codepilot.inspect<string>(`${p.id}.apiKey`)
+        const userSet = (inspected: ReturnType<typeof nock.inspect<string>>) =>
+          inspected?.globalValue !== undefined ||
+          inspected?.workspaceValue !== undefined ||
+          inspected?.workspaceFolderValue !== undefined
+        if (userSet(nockInspect) || userSet(cpInspect)) {
+          const value = settingValue(
+            nock.get<string>(`${p.id}.apiKey`),
+            codepilot.get<string>(`${p.id}.apiKey`)
+          )
+          await this.profiles.setKey(p.id, p.id === 'ollama' && value === 'ollama' ? '' : value)
+        }
+      }
+    }
+    this.postStatus()
+  }
+
+  async useProvider(id: string): Promise<void> {
+    await this.profiles.whenReady()
+    const provider = MODEL_PROVIDERS.find(p => p.id === id)
+    if (!provider) return
+    let key =
+      this.profiles.getStoredKey(provider.id) ||
+      this.envKey(provider.id) ||
+      this.readWorkspaceEnvKey(provider.id)
+    if (!providerNeedsKey(provider) && !key) {
+      key = provider.defaultKey || 'ollama'
+    }
+    if (provider.id === 'ollama') {
+      const want = this.profiles.getModel(provider.id) || provider.model
+      const probe = await probeOllama(provider.baseUrl, want)
+      if (!probe.ok) {
+        const current = this.profiles.getActiveProvider()
+        void vscode.window.showWarningMessage(probe.detail)
+        await this.mirrorActiveToSettings()
+        this.postStatus()
+        return
+      }
+      if (probe.model !== want) {
+        await this.profiles.setModel(provider.id, probe.model)
+      }
+      key = provider.defaultKey || 'ollama'
+    }
+    if (providerNeedsKey(provider) && !key) {
+      const fromSettings = settingValue(
+        vscode.workspace.getConfiguration('nock').get<string>(`${provider.id}.apiKey`),
+        vscode.workspace.getConfiguration('codepilot').get<string>(`${provider.id}.apiKey`)
+      )
+      if (fromSettings) key = fromSettings
+    }
+    if (providerNeedsKey(provider) && !key) {
+      const pasted = await this.promptForKey(provider)
+      if (!pasted) {
+        const current = this.profiles.getActiveProvider()
+        void vscode.window.showWarningMessage(
+          `未填写 ${provider.label} 的 Key，仍使用 ${current?.label || '当前服务'}`
+        )
+        await this.mirrorActiveToSettings()
+        return
+      }
+      key = pasted
+    }
+    await this.applyProvider(provider, providerNeedsKey(provider) ? key : '')
+    const model = this.profiles.getModel(provider.id)
+    const extra =
+      provider.id === 'ollama' ? '无需 API Key。' : ''
+    void vscode.window.showInformationMessage(
+      `已使用 ${provider.label}（${model}）${extra ? ` ${extra}` : ''}`
+    )
+  }
+
+  private async applyProvider(provider: ModelProvider, apiKey: string): Promise<void> {
+    await this.profiles.setActive(provider.id)
+    if (apiKey) await this.profiles.setKey(provider.id, apiKey)
+    await this.mirrorActiveToSettings()
+    this.agent = undefined
+    this.postStatus()
+  }
+
+  private async mirrorActiveToSettings(): Promise<void> {
+    const provider = this.profiles.getActiveProvider()
+    if (!provider) return
+    this.applyingProvider = true
+    try {
+      await updateConfig('nock', 'provider', provider.id)
+      for (const p of MODEL_PROVIDERS) {
+        const key = this.profiles.getStoredKey(p.id)
+        if (!key || (p.id === 'ollama' && key === 'ollama')) continue
+        await updateConfig('nock', `${p.id}.apiKey`, key)
+      }
+      if (this.profiles.getStoredKey('ollama') === 'ollama') {
+        await updateConfig('nock', 'ollama.apiKey', '')
+      }
+    } finally {
+      this.applyingProvider = false
+    }
+  }
+
+  private async promptForKey(provider: ModelProvider): Promise<string | undefined> {
+    const action = await vscode.window.showInformationMessage(
+      `${provider.label} 还没有配置 API Key，不能切换。`,
+      { modal: true },
+      '粘贴 Key',
+      '打开申请页'
+    )
+    if (!action) return undefined
+    if (action === '打开申请页') {
+      await vscode.env.openExternal(vscode.Uri.parse(provider.keyUrl))
+    }
+    const key = await vscode.window.showInputBox({
+      title: `Nock · ${provider.label}`,
+      prompt: `粘贴 ${provider.label} 的 API Key`,
+      placeHolder: 'sk-...',
+      password: true,
+      ignoreFocusOut: true,
+    })
+    const trimmed = key?.trim()
+    return trimmed || undefined
   }
 
   private ensureAgent(): OpenCodexAgent {
@@ -204,7 +416,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
     const config = this.getConfig()
     if (!config.apiKey) {
-      throw new Error('请先在设置中配置 codepilot.apiKey')
+      throw new Error(`请先为 ${config.provider.label} 配置 API Key`)
     }
 
     this.hitl = new HitlBridge((req: HitlRequest) => {
@@ -224,21 +436,39 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return this.agent
   }
 
-  private providerLabel(baseUrl: string): string {
-    const u = (baseUrl || '').toLowerCase()
-    if (u.includes('deepseek')) return 'DeepSeek'
-    if (u.includes('openai.com')) return 'OpenAI'
-    if (u.includes('openrouter')) return 'OpenRouter'
-    if (u.includes('siliconflow') || u.includes('siliconflow.cn')) return 'SiliconFlow'
-    if (u.includes('dashscope') || u.includes('aliyuncs')) return 'Qwen'
-    if (u.includes('groq')) return 'Groq'
-    if (u.includes('moonshot') || u.includes('kimi')) return 'Kimi'
-    return 'API'
+  async pickProvider(): Promise<void> {
+    await this.profiles.whenReady()
+    const activeId = this.profiles.getActiveId()
+    const items = MODEL_PROVIDERS.map(p => {
+      const configured = this.profiles.hasUsableKey(p.id)
+      const model = this.profiles.getModel(p.id)
+      let status = '尚未配置 Key'
+      if (!providerNeedsKey(p)) status = '无需 Key，切换时检测本机是否已启动'
+      else if (configured) status = '已配置 Key'
+      return {
+        label: p.label,
+        description: model,
+        detail: `${p.hint} · ${status}`,
+        provider: p,
+        picked: p.id === activeId,
+      }
+    })
+    const picked = await vscode.window.showQuickPick(items, {
+      title: 'Nock：选择模型服务',
+      placeHolder: '未配置 Key 的服务不能直接切换。也可在设置里填写后点「使用」',
+    })
+    if (!picked) return
+    await this.useProvider(picked.provider.id)
   }
 
   private postStatus(): void {
+    void this.postStatusAsync()
+  }
+
+  private async postStatusAsync(): Promise<void> {
+    await this.profiles.whenReady()
     const config = this.getConfig()
-    const provider = this.providerLabel(config.baseUrl)
+    const provider = config.provider.label.replace(/（官方）/, '')
     if (!config.apiKey) {
       this.post({
         type: 'status',
@@ -457,6 +687,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         name: String(img.name || 'image'),
       }))
     if ((!message && !pics.length) || this.busy) return
+    const current = this.getConfig()
+    if (current.provider.id === 'ollama') {
+      const probe = await probeOllama(current.baseUrl, current.model)
+      if (!probe.ok) {
+        this.post({ type: 'error', message: probe.detail })
+        return
+      }
+      if (probe.model !== current.model) {
+        await this.profiles.setModel('ollama', probe.model)
+        this.agent = undefined
+      }
+    }
     this.busy = true
     this.post({
       type: 'user',
@@ -500,9 +742,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         pics
       )
     } catch (err) {
+      let message = err instanceof Error ? err.message : String(err)
+      if (/404|not found/i.test(message) && this.getConfig().provider.id === 'ollama') {
+        const model = this.getConfig().model
+        message = `Ollama 里没有模型 ${model}。终端执行：ollama pull ${model}`
+      }
       this.post({
         type: 'error',
-        message: err instanceof Error ? err.message : String(err),
+        message,
       })
     } finally {
       this.busy = false
@@ -552,7 +799,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       <textarea id="input" rows="1" placeholder="下指令：改代码、跑命令，或把截图拖进来…"></textarea>
       <div class="composer-bar">
         <div class="composer-left">
-          <span class="mode-pill" title="Agent 模式：可读仓库、改文件、跑命令">Agent</span>
+          <span class="mode-pill" id="modePill" title="点击切换模型服务。Agent 模式：可读仓库、改文件、跑命令">Agent</span>
           <button type="button" class="attach-btn" id="btnAttach" title="添加图片" aria-label="添加图片">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M21 15V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>

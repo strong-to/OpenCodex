@@ -561,6 +561,7 @@ body {
   border-radius: 999px;
   padding: 0.18rem 0.6rem;
   user-select: none;
+  cursor: pointer;
 }
 
 .mode-pill::before {

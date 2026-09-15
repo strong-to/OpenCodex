@@ -22,6 +22,20 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   )
 
+  context.subscriptions.push(
+    vscode.commands.registerCommand('opencodex.pickProvider', () => {
+      void provider.pickProvider()
+    }),
+    vscode.commands.registerCommand('opencodex.useProvider', (id?: string | string[]) => {
+      const value = Array.isArray(id) ? id[0] : id
+      if (typeof value === 'string' && value) {
+        void provider.useProvider(value)
+        return
+      }
+      void provider.pickProvider()
+    })
+  )
+
   void provider.open()
 }
 

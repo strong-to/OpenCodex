@@ -126,6 +126,34 @@ body.page-docs {
   font-size: 0.78rem;
 }
 
+.ext-table-wrap {
+  margin-top: 0.85rem;
+  overflow-x: auto;
+}
+
+.ext-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.ext-table th,
+.ext-table td {
+  text-align: left;
+  padding: 0.45rem 0.55rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.ext-table th {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.ext-table a {
+  color: var(--accent);
+}
+
 .ext-actions {
   display: flex;
   flex-wrap: wrap;

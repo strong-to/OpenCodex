@@ -2,7 +2,7 @@
   "name": "opencodex",
   "displayName": "Nock",
   "description": "读仓库、改代码、跑命令。Skill 自动调度，高风险操作需你确认。",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "publisher": "opencodex",
   "icon": "media/icon.png",
   "engines": {

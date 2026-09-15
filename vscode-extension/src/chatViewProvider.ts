@@ -1,7 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import * as vscode from 'vscode'
-import { OpenCodexAgent } from './agent/openCodexAgent'
+import { OpenCodexAgent, type AgentEvent } from './agent/openCodexAgent'
 import { HitlBridge, type HitlRequest } from './agent/hitlBridge'
 import {
   MODEL_PROVIDERS,
@@ -172,6 +172,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           String(msg.text || ''),
           Array.isArray(msg.images) ? msg.images : []
         )
+      } else if (msg?.type === 'resume') {
+        await this.handleResume()
       } else if (msg?.type === 'hitl_respond') {
         this.hitl?.respond(String(msg.id || ''), Boolean(msg.approved))
       } else if (msg?.type === 'clear') {
@@ -687,18 +689,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         name: String(img.name || 'image'),
       }))
     if ((!message && !pics.length) || this.busy) return
-    const current = this.getConfig()
-    if (current.provider.id === 'ollama') {
-      const probe = await probeOllama(current.baseUrl, current.model)
-      if (!probe.ok) {
-        this.post({ type: 'error', message: probe.detail })
-        return
-      }
-      if (probe.model !== current.model) {
-        await this.profiles.setModel('ollama', probe.model)
-        this.agent = undefined
-      }
-    }
+    if (!(await this.ensureProviderReady())) return
+
     this.busy = true
     this.post({
       type: 'user',
@@ -711,50 +703,92 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const agent = this.agent ?? this.ensureAgent()
       await agent.run(
         message || '请查看这些图片并给出结论。',
-        event => {
-          if (event.type === 'assistant_delta') {
-            this.post({ type: 'assistant_delta', delta: event.delta })
-          } else if (event.type === 'assistant_done') {
-            this.post({ type: 'assistant_done', content: event.content })
-          } else if (event.type === 'tool_start') {
-            this.post({
-              type: 'tool',
-              phase: 'start',
-              name: event.name,
-              detail: event.args,
-            })
-          } else if (event.type === 'tool_result') {
-            this.post({
-              type: 'tool',
-              phase: 'result',
-              name: event.name,
-              detail: event.result,
-              outcome: event.outcome,
-            })
-          } else if (event.type === 'usage') {
-            this.post({ type: 'usage', usage: event.usage })
-          } else if (event.type === 'status') {
-            this.post({ type: 'agent_status', message: event.message })
-          } else if (event.type === 'error') {
-            this.post({ type: 'error', message: event.message })
-          }
-        },
+        event => this.forwardAgentEvent(event),
         pics
       )
     } catch (err) {
-      let message = err instanceof Error ? err.message : String(err)
-      if (/404|not found/i.test(message) && this.getConfig().provider.id === 'ollama') {
-        const model = this.getConfig().model
-        message = `Ollama 里没有模型 ${model}。终端执行：ollama pull ${model}`
-      }
-      this.post({
-        type: 'error',
-        message,
-      })
+      this.postError(err)
     } finally {
       this.busy = false
       this.post({ type: 'busy', value: false })
     }
+  }
+
+  /**
+   * 继续执行：达到轮次上限后，带着已有历史再跑一轮。
+   * 不追加新的 user 消息，避免污染上下文。
+   */
+  private async handleResume(): Promise<void> {
+    if (this.busy) return
+    if (!this.agent) {
+      this.post({ type: 'error', message: '没有可继续的任务，请重新发起对话。' })
+      return
+    }
+    if (!(await this.ensureProviderReady())) return
+
+    this.busy = true
+    this.post({ type: 'busy', value: true })
+
+    try {
+      await this.agent.run('', event => this.forwardAgentEvent(event), [], { resume: true })
+    } catch (err) {
+      this.postError(err)
+    } finally {
+      this.busy = false
+      this.post({ type: 'busy', value: false })
+    }
+  }
+
+  /** 把 Agent 事件转成 webview 消息 */
+  private forwardAgentEvent(event: AgentEvent): void {
+    if (event.type === 'assistant_delta') {
+      this.post({ type: 'assistant_delta', delta: event.delta })
+    } else if (event.type === 'assistant_done') {
+      this.post({ type: 'assistant_done', content: event.content })
+    } else if (event.type === 'tool_start') {
+      this.post({ type: 'tool', phase: 'start', name: event.name, detail: event.args })
+    } else if (event.type === 'tool_result') {
+      this.post({
+        type: 'tool',
+        phase: 'result',
+        name: event.name,
+        detail: event.result,
+        outcome: event.outcome,
+      })
+    } else if (event.type === 'usage') {
+      this.post({ type: 'usage', usage: event.usage })
+    } else if (event.type === 'status') {
+      this.post({ type: 'agent_status', message: event.message })
+    } else if (event.type === 'paused') {
+      this.post({ type: 'paused', rounds: event.rounds, reason: event.reason })
+    } else if (event.type === 'error') {
+      this.post({ type: 'error', message: event.message })
+    }
+  }
+
+  private postError(err: unknown): void {
+    let message = err instanceof Error ? err.message : String(err)
+    if (/404|not found/i.test(message) && this.getConfig().provider.id === 'ollama') {
+      const model = this.getConfig().model
+      message = `Ollama 里没有模型 ${model}。终端执行：ollama pull ${model}`
+    }
+    this.post({ type: 'error', message })
+  }
+
+  /** Ollama 需要先探测本机模型是否就绪 */
+  private async ensureProviderReady(): Promise<boolean> {
+    const current = this.getConfig()
+    if (current.provider.id !== 'ollama') return true
+    const probe = await probeOllama(current.baseUrl, current.model)
+    if (!probe.ok) {
+      this.post({ type: 'error', message: probe.detail })
+      return false
+    }
+    if (probe.model !== current.model) {
+      await this.profiles.setModel('ollama', probe.model)
+      this.agent = undefined
+    }
+    return true
   }
 
   private getHtml(webview: vscode.Webview): string {

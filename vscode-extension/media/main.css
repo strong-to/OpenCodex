@@ -312,6 +312,78 @@ body {
   flex-shrink: 0;
 }
 
+/* ── 达到轮次上限：继续 / 停止 ── */
+.paused-card {
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--card));
+  border-radius: 10px;
+  padding: 0.7rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.paused-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.paused-icon {
+  flex-shrink: 0;
+  font-size: 0.95rem;
+  line-height: 1.3;
+  color: var(--accent);
+}
+
+.paused-head strong {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.paused-head p {
+  margin: 0.2rem 0 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.paused-actions {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.paused-actions button {
+  border-radius: 6px;
+  padding: 0.38rem 0.9rem;
+  cursor: pointer;
+  font-size: 0.82rem;
+  transition: filter 0.12s, background 0.12s;
+}
+
+.paused-continue {
+  border: 0;
+  background: var(--btn);
+  color: var(--btn-fg);
+  font-weight: 600;
+}
+
+.paused-continue:hover {
+  filter: brightness(1.1);
+}
+
+.paused-stop {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+}
+
+.paused-stop:hover {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
 .hitl-card {
   border: 1px solid var(--border);
   background: var(--card);

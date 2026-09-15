@@ -22,6 +22,8 @@ export type AgentLoopEvent =
   | { type: 'tool_result'; name: string; result: string }
   | { type: 'usage'; usage: UsageSummary }
   | { type: 'error'; message: string }
+  /** 达到轮次上限，任务未完成，等待用户点「继续」 */
+  | { type: 'paused'; rounds: number; reason: string }
 
 type ChatMessage =
   | OpenAI.Chat.ChatCompletionMessageParam
@@ -30,6 +32,10 @@ type ChatMessage =
 export interface AgentLoopResult {
   content: string
   usage: UsageSummary
+  /** true 表示因达到轮次上限而暂停，历史已保留，可继续执行 */
+  paused?: boolean
+  /** 暂停前已执行的轮数 */
+  rounds?: number
 }
 
 export async function runAgentLoop(options: {
@@ -54,13 +60,20 @@ export async function runAgentLoop(options: {
   executeTool: (name: string, argsJson: string) => Promise<string>
   onEvent: (event: AgentLoopEvent) => void
   maxRounds?: number
+  /**
+   * 续跑模式：历史里已经有最后一条 user 消息，不再重复 push。
+   * 用于「继续」按钮，避免把「继续」当成新的用户输入污染上下文。
+   */
+  resume?: boolean
 }): Promise<AgentLoopResult> {
   const pics = (options.images || []).slice(0, 4).filter(img => img?.data && img?.mime)
   const historyText = pics.length
     ? `${options.userMessage}\n[附图 ${pics.length} 张${pics.map(p => (p.name ? `：${p.name}` : '')).join('')}]`
     : options.userMessage
 
-  options.history.push({ role: 'user', content: historyText })
+  if (!options.resume) {
+    options.history.push({ role: 'user', content: historyText })
+  }
 
   const userContent: OpenAI.Chat.ChatCompletionUserMessageParam['content'] = pics.length
     ? [
@@ -81,11 +94,13 @@ export async function runAgentLoop(options: {
       : options.visionModel
     : options.model
 
-  const messages: ChatMessage[] = [
-    { role: 'system', content: options.systemPrompt },
-    ...options.history.slice(0, -1),
-    { role: 'user', content: userContent },
-  ]
+  const messages: ChatMessage[] = options.resume
+    ? [{ role: 'system', content: options.systemPrompt }, ...options.history]
+    : [
+        { role: 'system', content: options.systemPrompt },
+        ...options.history.slice(0, -1),
+        { role: 'user', content: userContent },
+      ]
 
   const totals = emptyUsage()
   const maxRounds = options.maxRounds ?? 8
@@ -201,11 +216,12 @@ export async function runAgentLoop(options: {
     }
   }
 
-  const fallback = '已达到最大工具轮次，请继续提问。'
-  options.onEvent({ type: 'assistant_done', content: fallback })
+  // 达到轮次上限：不结束对话，而是暂停并保留现场，等用户点「继续」
+  const pauseNote = `已完成 ${maxRounds} 轮工具调用，任务可能还没做完。`
+  options.onEvent({ type: 'paused', rounds: maxRounds, reason: pauseNote })
   const usage = summarizeUsage(model, totals)
   options.onEvent({ type: 'usage', usage })
-  return { content: fallback, usage }
+  return { content: lastAssistant, usage, paused: true, rounds: maxRounds }
 }
 
 export function historyToPlain(

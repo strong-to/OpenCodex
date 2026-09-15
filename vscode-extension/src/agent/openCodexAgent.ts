@@ -21,6 +21,8 @@ export type AgentEvent =
   | { type: 'tool_result'; name: string; result: string; outcome?: ToolOutcome }
   | { type: 'usage'; usage: UsageSummary }
   | { type: 'error'; message: string }
+  /** 达到轮次上限，等待用户点「继续」 */
+  | { type: 'paused'; rounds: number; reason: string }
 
 type ChatMessage = OpenAI.Chat.ChatCompletionMessageParam
 
@@ -95,7 +97,8 @@ ${skills}`
   async run(
     userMessage: string,
     onEvent: (e: AgentEvent) => void,
-    images: ChatImage[] = []
+    images: ChatImage[] = [],
+    options: { resume?: boolean } = {}
   ): Promise<void> {
     let lastOutcome: ToolOutcome | undefined
     const tools = [...SHARED_TOOL_DEFINITIONS, DIAGNOSTICS_TOOL]
@@ -123,6 +126,7 @@ ${skills}`
       history: this.history,
       userMessage,
       images,
+      resume: options.resume,
       executeTool: async (name, args) => {
         const { text, outcome } = await executeTool(name, args, this.hitl.request)
         lastOutcome = outcome

@@ -265,6 +265,44 @@ function hideThinking() {
   document.getElementById('thinking')?.remove()
 }
 
+/** 达到轮次上限：显示「继续」按钮，保留现场 */
+function showPaused(rounds, reason) {
+  hideThinking()
+  finishStreaming()
+  removePaused()
+
+  const card = document.createElement('div')
+  card.className = 'paused-card'
+  card.id = 'pausedCard'
+  card.innerHTML = `
+    <div class="paused-head">
+      <span class="paused-icon" aria-hidden="true">⏸</span>
+      <div>
+        <strong>已执行 ${rounds} 轮，任务可能还没完成</strong>
+        <p>${escapeHtml(reason || '')}</p>
+      </div>
+    </div>
+    <div class="paused-actions">
+      <button type="button" class="paused-continue" id="btnResume">继续</button>
+      <button type="button" class="paused-stop" id="btnStop">就到这里</button>
+    </div>
+  `
+  card.querySelector('#btnResume').addEventListener('click', () => {
+    removePaused()
+    vscode.postMessage({ type: 'resume' })
+  })
+  card.querySelector('#btnStop').addEventListener('click', () => {
+    removePaused()
+    appendMessage('assistant', '好的，已停止。需要时再告诉我。', { markdown: true })
+  })
+  els.messages.appendChild(card)
+  els.messages.scrollTop = els.messages.scrollHeight
+}
+
+function removePaused() {
+  document.getElementById('pausedCard')?.remove()
+}
+
 function showHitl(request) {
   els.hitlHost.hidden = false
   els.hitlHost.innerHTML = ''
@@ -604,10 +642,16 @@ window.addEventListener('message', event => {
   } else if (msg.type === 'hitl') {
     hideThinking()
     showHitl(msg.request || {})
+  } else if (msg.type === 'paused') {
+    showPaused(Number(msg.rounds) || 0, msg.reason)
   } else if (msg.type === 'busy') {
     setBusy(Boolean(msg.value))
-    if (msg.value) showThinking('正在思考')
-    else hideThinking()
+    if (msg.value) {
+      removePaused()
+      showThinking('正在思考')
+    } else {
+      hideThinking()
+    }
   } else if (msg.type === 'agent_status') {
     if (busy && !streamingEl) showThinking('正在思考')
   } else if (msg.type === 'error') {
@@ -619,6 +663,7 @@ window.addEventListener('message', event => {
     streamingEl = null
     els.hitlHost.hidden = true
     els.hitlHost.innerHTML = ''
+    removePaused()
   } else if (msg.type === 'attach_files') {
     const raw = Array.isArray(msg.files) ? msg.files : []
     const files = raw.map(f => {
